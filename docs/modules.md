@@ -3,7 +3,7 @@
 ## 모듈 구조 (T09b-5 시점으로 갱신)
 ```
 config.py         설정(env 엄격 파싱), assert_order_allowed()·live_guard_error(), mask(), bot_mode_error()(DB 모드 판정, 순수). 옛 설정명 경고
-db.py             sqlite3 상태 저장소(positions·orders·equity_log·kv·halt_events·realized_pnl). 마이그레이션 현재 v4. DB 모드 기록(verify_bot_mode·has_state_history, kv `bot_mode`)
+db.py             sqlite3 상태 저장소(positions·orders·equity_log·kv·halt_events·realized_pnl·ai_scores). 마이그레이션 현재 v5. DB 모드 기록(verify_bot_mode·has_state_history, kv `bot_mode`)
 state.py          DB 기반 상태(당일 매수 횟수·시각), 지연 프록시 bot_state
 reconcile.py      브로커↔DB 대조, 중단 플래그(halt_trading(kind=STATE|RISK)·resume_trading·halt_events 이력)
 risk.py           킬스위치 게이트(cycle_gate·assert_order_permitted·TradingHalted), HALT 파일, 재개 CLI(python -m risk), 손실 한도(evaluate_loss_limits·compute_bot_equity·evaluate_and_enforce), 연속 오류(ErrorStreak)·UNKNOWN 시한(enforce_unknown_deadline)
@@ -18,7 +18,7 @@ history.py        일봉 CSV 캐시(data/bars), get_confirmed_bars(당일 미확
 market_calendar.py  exchange_calendars 래퍼 — 개장·휴장·주문 구간(안전 마진)
 kis_overseas.py   KIS 해외 API. request_read(재시도 가능)/request_order(재시도 없음), _request는 조회용 하위 호환 별칭
 kis_domestic.py   KIS 국내 API. order_body/send_order/get_order_status/get_all_holdings, cancel_order 미구현
-ai_analyzer.py    KIS 시세 + FRED VIX + RSS 뉴스 → Gemini 점수(-100~100)
+ai_analyzer.py    KIS 시세 + FRED VIX + RSS 뉴스 → Gemini 점수(-100~100). 실패는 점수 None + status(OK·FAILED·NOT_CONFIGURED)로 알리고 예외를 올리지 않음(T10a)
 trader.py         오케스트레이션: 수집→reconcile→손실 한도 평가(_make_loss_guard)→일봉 최신성 점검(_make_bars_guard)→decide()→_submit_order→_settle_order. 판단 코드는 넣지 않음
 manual_order.py   모의 전용 수동 주문 확인 도구(python -m manual_order buy|sell [--market]|settle). 전송은 `_submit_order` 한 곳, 기본은 미리보기, 1주·지정가(매도에 한해 --market 으로 시장가)
 main.py           1시간 스케줄러. 시작 시 DB 검증·가드(_verify_db_mode: 이 DB 를 쓴 모드와 다르면 종료), 사이클마다 reconcile→UNKNOWN 시한 점검→정규장 구간 판정→run_trading_cycle. 연속 사이클 오류 집계(_cycle_failed)
