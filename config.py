@@ -315,11 +315,12 @@ ENTRY_TREND_FILTER_ENABLED = (
 )
 ENTRY_TREND_SMA_PERIOD = int(os.getenv("ENTRY_TREND_SMA_PERIOD", "200"))
 
-# ── AI 점수 필터 (T08 신규) ──────────────────────────────
-# `True` = 지금까지의 동작(AI 점수 < AI_SCORE_FLOOR 이면 매수 안 함)을 그대로 유지한다.
-# **T10 에서 기본값을 바꿀 예정이므로 지금은 True 로 둔다.**
-# `False` 로 두면 `decide()` 가 AI 점수를 아예 쓰지 않는다(점수를 못 받아도 매수한다).
-AI_FILTER_ENABLED = os.getenv("AI_FILTER_ENABLED", "true").strip().lower() == "true"
+# ── AI 점수 필터 (T08 신규, T10a 에서 기본 꺼짐) ────────
+# 기본은 **꺼짐**이다(T10a). AI 점수는 아직 검증되지 않았고, 분석이 실패하면 0점(= 하한 통과)으로 바뀌던
+# 문제가 있었다. 꺼 두면 점수를 매수 판단에 쓰지 않고 `ai_scores` 에 기록만 한다.
+# `true` 로 켜면 점수 < AI_SCORE_FLOOR 이거나 점수를 못 받았을 때(분석 실패) `decide()` 가
+# 신규 매수를 보류한다(청산은 계속).
+AI_FILTER_ENABLED = os.getenv("AI_FILTER_ENABLED", "false").strip().lower() == "true"
 
 # ── 포지션 사이징 (T07: 위험 기준) ───────────────────────
 # "총자산 × 비중" 방식은 1주 가격과 무관하게 예산이 정해져, 20만원에서

@@ -164,6 +164,21 @@ def _check_unknown_deadline() -> None:
                         "신규 매수를 중단합니다(청산은 계속). 확인: python -m risk status")
 
 
+def _record_ai_attempt(conn, sentiment, error_kind) -> None:
+    """
+    AI 분석 1회(실패 포함)를 ai_scores 에 남긴다 (T10a). **어떤 이유로든 예외를 밖으로 내지 않는다** —
+    기록 실패가 매매 사이클(청산 포함)을 막으면 안 된다. 로그에는 예외 타입만 남긴다.
+    `error_kind` 가 있으면(분석 함수가 예외를 올렸거나 결과 형식이 틀렸다) 받은 결과를 믿지 않고 FAILED 로 적는다.
+    """
+    try:
+        if error_kind is not None:
+            sentiment = {"status": "FAILED", "score": None, "reason": "AI 분석 단계 예외",
+                         "error_kind": error_kind}
+        db.record_ai_score(conn, sentiment, filter_enabled=config.AI_FILTER_ENABLED)
+    except Exception as e:
+        logger.warning(f"🤖 AI 점수 기록 실패({exc_summary(e)}) — 매매 사이클은 계속합니다")
+
+
 def job():
     """1시간마다 실행되는 메인 작업."""
     logger.info("=" * 60)
@@ -222,21 +237,26 @@ def job():
 
     try:
         # Step 1: AI 뉴스 분석 — 실패해도 매매 사이클(청산 포함)은 실행한다 (T09b).
-        # `analyze_market_sentiment` 는 Gemini 호출만 try 로 감싸고, 시세·뉴스 수집과 프롬프트 구성은 밖에서 한다.
-        # 거기서 예외가 새면 아래 매매 사이클이 통째로 건너뛰어져 손절도 나가지 않는다.
+        # `analyze_market_sentiment` 는 예외를 올리지 않고 status 로 실패를 알린다(T10a). 그래도 예외가 새면
+        # 아래 매매 사이클이 통째로 건너뛰어져 손절도 나가지 않으므로 여기서 한 번 더 막는다.
         # 점수를 모르면 None 으로 넘긴다 — `strategy.decide()` 는 AI 필터가 켜져 있을 때 None 이면
-        # 신규 매수만 보류하고 청산은 그대로 판단한다. (AI 가 내부에서 실패해 0점을 돌려주는 기존 동작은 T10 에서 다룬다.)
+        # 신규 매수만 보류하고 청산은 그대로 판단한다. 시도는 실패까지 ai_scores 에 남긴다(기록 실패는 사이클을 막지 않는다).
         ai_score = None
+        sentiment = None
+        ai_error = None
         try:
             sentiment = analyze_market_sentiment()
             ai_score = sentiment["score"]
             logger.info(f"🤖 AI 시장 분석: {sentiment['reason']} (점수: {ai_score})")
         except Exception as e:
+            ai_error = type(e).__name__
             ai_score = None   # 일부만 채워졌어도 점수는 신뢰하지 않는다
             logger.error(
                 f"🤖 AI 분석 단계 실패({exc_summary(e)}) — 점수 없이 매매 사이클을 계속합니다"
                 "(신규 매수만 보류, 청산은 계속)"
             )
+
+        _record_ai_attempt(conn, sentiment, ai_error)
 
         # Step 2: 매매 실행 (개장한 시장만)
         run_trading_cycle(ai_score, overseas_open, domestic_open)
@@ -357,10 +377,10 @@ def quick_test():
     # 테스트: AI 분석기 (API 키가 없는 경우 처리)
     try:
         sentiment = analyze_market_sentiment()
-        logger.info(f"✓ AI 분석 결과: {sentiment}")
+        logger.info(f"✓ AI 분석 결과: 상태 {sentiment.get('status')}, 점수 {sentiment.get('score')}")
     except Exception as e:
         logger.error(f"✗ AI 분석 실패: {exc_summary(e)}")
-        logger.info("  (API 키가 없는 경우 정상 - 기본값 0으로 처리)")
+        logger.info("  (API 키가 없는 경우 정상 - 점수 없음(None)으로 처리)")
 
     # 테스트: KIS API (모의투자만 시도)
     try:

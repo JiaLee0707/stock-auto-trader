@@ -81,7 +81,7 @@ KV_BOT_MODE = "bot_mode"          # 이 DB 를 처음 쓴 모드 "MOCK" | "LIVE"
 # 이 표들에 행이 하나라도 있으면 "이전 기록이 있는 DB" 로 본다. kv 는 보지 않는다(기준선 같은 키가 늘 있을 수 있다).
 _HISTORY_TABLES = ("orders", "positions", "equity_log", "realized_pnl", "halt_events", "daily_counters")
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 # 잠금 대기 시간(ms). 잠긴 DB 를 오래 붙잡고 있지 않도록 짧게 잡는다.
 # 이 값이 곧 "잠김을 얼마나 기다린 뒤 실패로 알릴지"이므로 테스트에서 낮춰 검증한다.
@@ -208,6 +208,26 @@ _MIGRATIONS: list[tuple[int, str]] = [
         UNIQUE (order_id, cum_filled_qty)
     );
     CREATE INDEX IF NOT EXISTS idx_realized_pnl_ts ON realized_pnl(ts);
+    """),
+    (5, """
+    -- T10a: AI 분석 1회마다 한 줄(실패 포함). append-only. 분석 로그라 매매 이력(_HISTORY_TABLES)에는 넣지 않는다.
+    -- score 는 status = 'OK' 일 때만 있다 — 실패를 0점으로 적지 않는다.
+    CREATE TABLE IF NOT EXISTS ai_scores (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts             TEXT NOT NULL,
+        status         TEXT NOT NULL CHECK (status IN ('OK', 'FAILED', 'NOT_CONFIGURED')),
+        score          INTEGER,
+        reason         TEXT,
+        error_kind     TEXT,
+        model          TEXT,
+        temperature    REAL,
+        prompt_version TEXT,
+        news_count     INTEGER,
+        filter_enabled INTEGER NOT NULL CHECK (filter_enabled IN (0, 1)),
+        snapshot_json  TEXT,
+        CHECK ((status = 'OK') = (score IS NOT NULL))
+    );
+    CREATE INDEX IF NOT EXISTS idx_ai_scores_ts ON ai_scores(ts);
     """),
 ]
 
@@ -401,6 +421,7 @@ def config_hash() -> str:
         "max_total_exposure_pct": config.MAX_TOTAL_EXPOSURE_PCT,
         "capital_cap_krw": config.CAPITAL_CAP_KRW,
         "ai_score_floor": config.AI_SCORE_FLOOR,
+        "ai_filter_enabled": config.AI_FILTER_ENABLED,
         "is_mock": config.IS_MOCK,
     }
     blob = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
@@ -808,6 +829,54 @@ def count_unknown_pnl(conn: sqlite3.Connection, *, currency: str = "KRW") -> int
         "SELECT COUNT(*) AS n FROM realized_pnl WHERE currency = ? AND pnl IS NULL", (currency,)
     ).fetchone()
     return int(row["n"])
+
+
+# ── ai_scores (T10a) ──────────────────────────────────────
+
+AI_STATUSES = ("OK", "FAILED", "NOT_CONFIGURED")
+_AI_REASON_MAX = 500
+
+
+def record_ai_score(conn: sqlite3.Connection, result: dict, *, filter_enabled: bool,
+                    at: str | None = None) -> int:
+    """
+    AI 분석 1회의 결과를 ai_scores 에 남긴다(append-only). **실패한 시도도 남긴다.**
+
+    status 는 OK / FAILED / NOT_CONFIGURED 중 하나다. 점수는 OK 일 때만 정수이고, 실패·미설정은 점수가 없다(NULL) —
+    실패를 0점으로 적으면 "중립으로 판단했다"와 구별되지 않는다. 형식이 틀리면 ValueError 를 올리고 아무것도 쓰지 않는다.
+    호출부(`main._record_ai_attempt`)는 이 예외로 매매 사이클을 멈추지 않는다.
+    """
+    status = result.get("status")
+    if status not in AI_STATUSES:
+        raise ValueError(f"알 수 없는 AI 상태: {status!r}")
+    score = result.get("score")
+    if status == "OK":
+        if isinstance(score, bool) or not isinstance(score, int):
+            raise ValueError("OK 결과에는 정수 점수가 필요합니다")
+    elif score is not None:
+        raise ValueError("점수는 OK 일 때만 기록한다 (실패를 0점으로 적지 않는다)")
+
+    def _text(value, limit):
+        return None if value is None else str(value)[:limit]
+
+    snapshot = result.get("snapshot")
+    snapshot_json = (None if snapshot is None
+                     else json.dumps(snapshot, sort_keys=True, ensure_ascii=False, default=str))
+    temperature = result.get("temperature")
+    news_count = result.get("news_count")
+    with transaction(conn):
+        cur = conn.execute(
+            "INSERT INTO ai_scores (ts, status, score, reason, error_kind, model, temperature, "
+            "prompt_version, news_count, filter_enabled, snapshot_json) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (at or now_iso(), status, score, _text(result.get("reason"), _AI_REASON_MAX),
+             _text(result.get("error_kind"), 80), _text(result.get("model"), 80),
+             None if temperature is None else float(temperature),
+             _text(result.get("prompt_version"), 40),
+             None if news_count is None else int(news_count),
+             1 if filter_enabled else 0, snapshot_json),
+        )
+    return int(cur.lastrowid)
 
 
 def list_realized_pnl(conn: sqlite3.Connection, limit: int = 50) -> list[dict]:

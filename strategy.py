@@ -82,7 +82,7 @@ def params_from_config() -> dict:
         # 진입 — 제한
         "max_buys_per_day": config.MAX_BUYS_PER_DAY,
         "min_buy_interval_hours": config.MIN_BUY_INTERVAL_HOURS,
-        # 진입 — AI 점수 필터 (T10 에서 기본값을 바꿀 예정. 지금은 True = 현재 동작)
+        # 진입 — AI 점수 필터 (T10a: 기본 꺼짐. 켜면 점수 미달·점수 없음에서 신규 매수를 보류)
         "ai_filter_enabled": config.AI_FILTER_ENABLED,
         "ai_score_floor": config.AI_SCORE_FLOOR,
         # 청산 (T06)

@@ -120,7 +120,7 @@ Python 버전: `.python-version` = `3.12.15`
 | `EXIT_ORDER_TYPE_TRAILING` | `market` | 〃 (T06) |
 | `EXIT_ORDER_TYPE_OVERBOUGHT` | `market` | 〃 (T06) |
 | `AI_SCORE_FLOOR` | `-50` | 매수 허용 최소 AI 점수 |
-| `AI_FILTER_ENABLED` | `true` | AI 점수 필터 사용 여부 (T08). `true` = 현재 동작 유지. `false`면 점수를 못 받아도 매수. **T10에서 기본값 변경 예정** |
+| `AI_FILTER_ENABLED` | `false` | AI 점수 필터 사용 여부. `false`(기본, T10a)면 점수를 매수 판단에 쓰지 않고 `ai_scores` 에 기록만 한다. `true`면 점수 < `AI_SCORE_FLOOR` 이거나 점수를 못 받았을 때(분석 실패) 신규 매수를 보류한다 |
 | `ENTRY_TREND_FILTER_ENABLED` | `false` | 진입 추세 필터(종가 > SMA) 사용 여부 (T08). 켜져 있는데 SMA를 계산할 수 없으면 **매수 보류** |
 | `ENTRY_TREND_SMA_PERIOD` | `200` | 추세 필터의 SMA 기간 (T08) |
 | `MAX_BUYS_PER_DAY` | `2` | 종목당 하루 최대 매수 횟수. **`0`이면 신규 매수 전면 차단** |

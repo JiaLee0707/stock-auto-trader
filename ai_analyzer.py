@@ -5,7 +5,8 @@ Gemini를 사용해 실제 시세·뉴스 데이터를 근거로 시장 심리�
       (1) KIS 실시간 시세(QQQ·379800·환율)와
       (2) RSS 뉴스 헤드라인을 함께 넣어 매번 다른 근거로 판단하게 한다.
 
-반환: {"score": int(-100~100), "reason": str}
+반환: {"score": int(-100~100) | None, "reason": str, "status": "OK" | "FAILED" | "NOT_CONFIGURED", ...}
+      실패는 0점이 아니라 score=None 으로 알린다 (T10a). 자세한 형식은 analyze_market_sentiment 참고.
 """
 import html
 import json
@@ -34,6 +35,15 @@ KST = ZoneInfo("Asia/Seoul")
 _GEMINI_MODEL = "gemini-3.1-flash-lite"
 _MAX_ATTEMPTS = 3
 _RETRY_SLEEP_SEC = 3.0
+_TEMPERATURE = 0.2
+
+# build_prompt 의 지시문·출력 형식을 바꾸면 올린다 — ai_scores 에 기록돼 어떤 프롬프트로 받은 점수인지 구분한다.
+PROMPT_VERSION = "v1"
+
+# analyze_market_sentiment 결과의 status
+STATUS_OK = "OK"
+STATUS_FAILED = "FAILED"
+STATUS_NOT_CONFIGURED = "NOT_CONFIGURED"
 
 
 def _build_client(api_key: str, timeout_sec: float):
@@ -303,7 +313,7 @@ def _generate_json(prompt: str) -> str:
                 model=_GEMINI_MODEL,
                 contents=prompt,
                 config=types.GenerateContentConfig(
-                    temperature=0.2,
+                    temperature=_TEMPERATURE,
                     response_mime_type="application/json",
                 ),
             )
@@ -319,37 +329,61 @@ def _generate_json(prompt: str) -> str:
     raise last_error
 
 
+def _result(status: str, score: int | None, reason: str, *, error_kind: str | None = None,
+            snapshot: dict | None = None, news_count: int | None = None) -> dict:
+    """분석 결과 dict. **점수는 status 가 OK 일 때만 정수**이고, 실패·미설정은 None 이다(0점이 아니다)."""
+    return {
+        "score": score, "reason": reason, "status": status, "error_kind": error_kind,
+        "model": _GEMINI_MODEL, "temperature": _TEMPERATURE, "prompt_version": PROMPT_VERSION,
+        "snapshot": snapshot, "news_count": news_count,
+    }
+
+
+def _parse_score_json(raw: str) -> tuple[int, str]:
+    """Gemini 응답 문자열에서 (점수, 사유) 를 꺼낸다. 형식이 틀리면 ValueError(JSON 오류 포함)를 올린다."""
+    # JSON 블록만 추출 (```json ... ``` 감싸진 경우 대비)
+    if "```" in raw:
+        raw = raw.split("```")[1].replace("json", "").strip()
+    result = json.loads(raw)
+    if not isinstance(result, dict):
+        raise ValueError("응답이 JSON 객체가 아닙니다")
+    score, reason = result.get("score"), result.get("reason")
+    # bool 은 int 의 하위 클래스라 따로 막는다(JSON true 가 1점으로 통과하면 안 된다).
+    if isinstance(score, bool) or not isinstance(score, int):
+        raise ValueError("score 는 정수여야 합니다")
+    if not isinstance(reason, str):
+        raise ValueError("reason 은 문자열이어야 합니다")
+    return max(-100, min(100, score)), reason   # 범위 클램핑
+
+
 def analyze_market_sentiment() -> dict:
     """
     실시간 시세 + 뉴스 헤드라인을 Gemini에 전달해 감정 점수를 받는다.
 
-    반환 예시:
-        {"score": 30, "reason": "QQQ -2.1% 급락에도 AI 실적 호조 뉴스가 우세"}
-        {"score": -70, "reason": "CPI 예상치 상회 + 나스닥 3일 연속 하락"}
+    **이 함수는 예외를 밖으로 올리지 않는다.** 실패는 status 로 알린다 (T10a):
+        {"status": "OK", "score": 30, "reason": "..."}                    점수는 -100..100 정수
+        {"status": "FAILED", "score": None, "error_kind": "TimeoutError"}  수집·프롬프트·Gemini·응답 해석 중 실패
+        {"status": "NOT_CONFIGURED", "score": None}                        GEMINI_API_KEY 없음
+    실패를 0점(중립 = 하한 통과)으로 바꾸지 않는다. 호출부(`main.job`)는 None 을 그대로 `decide()` 에
+    넘기고, AI 필터가 켜져 있으면 `decide()` 가 신규 매수를 보류한다(청산은 계속).
+    로그와 결과에는 예외 타입만 남긴다(예외 본문에 URL·키가 들어갈 수 있다).
     """
-    snapshot = collect_market_snapshot()
-    headlines = fetch_news_headlines()
-    prompt = build_prompt(snapshot, headlines)
+    if _client is None:
+        logger.error("AI model not initialized - check GEMINI_API_KEY configuration")
+        return _result(STATUS_NOT_CONFIGURED, None, "Gemini API not configured")
 
+    snapshot = None
+    news_count = None
     try:
-        if _client is None:
-            logger.error("AI model not initialized - check GEMINI_API_KEY configuration")
-            return {"score": 0, "reason": "Gemini API not configured"}
-
+        snapshot = collect_market_snapshot()
+        headlines = fetch_news_headlines()
+        news_count = len(headlines)
+        prompt = build_prompt(snapshot, headlines)
         raw = _generate_json(prompt)
-        # JSON 블록만 추출 (```json ... ``` 감싸진 경우 대비)
-        if "```" in raw:
-            raw = raw.split("```")[1].replace("json", "").strip()
-        result = json.loads(raw)
-        # 스키마 검증
-        assert isinstance(result.get("score"), int), "score는 정수여야 합니다"
-        assert isinstance(result.get("reason"), str), "reason은 문자열이어야 합니다"
-        score = max(-100, min(100, result["score"]))  # 범위 클램핑
-        logger.info(f"AI 분석 완료 → 점수: {score}, 사유: {result['reason']}")
-        return {"score": score, "reason": result["reason"]}
-    except ConnectionError as e:
-        logger.warning(f"Gemini API 네트워크 오류: {exc_summary(e)} — 기본값 0 반환")
-        return {"score": 0, "reason": "네트워크 오류로 분석 실패"}
+        score, reason = _parse_score_json(raw)
     except Exception as e:
-        logger.error(f"AI 분석 실패: {exc_summary(e)} — 기본값 0 반환")
-        return {"score": 0, "reason": "AI 분석 실패, 중립 처리"}
+        logger.error(f"AI 분석 실패({exc_summary(e)}) — 점수 없음(None)으로 처리합니다")
+        return _result(STATUS_FAILED, None, "AI 분석 실패", error_kind=type(e).__name__,
+                       snapshot=snapshot, news_count=news_count)
+    logger.info(f"AI 분석 완료 → 점수: {score}, 사유: {reason}")
+    return _result(STATUS_OK, score, reason, snapshot=snapshot, news_count=news_count)
