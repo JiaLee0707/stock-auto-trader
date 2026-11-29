@@ -78,8 +78,8 @@ Python 버전: `.python-version` = `3.12.15`
 | `TARGET_TICKER_NAME` | `QQQ` | 해외 종목 표시명 |
 | `IS_OVERSEAS_ENABLED` | 모의=`True`, 실전=`False` | 해외 운용 여부. 실전 소액자본은 QQQ 1주(약 98만원)를 못 사서 기본 비활성 |
 | `IS_DOMESTIC_ENABLED` | `True` | 국내 ETF 운용 여부 |
-| `DOMESTIC_TICKER` | `379800` | 국내 매매 대상 (KODEX 미국S&P500TR) |
-| `DOMESTIC_TICKER_NAME` | `KODEX 미국S&P500TR` | 국내 종목 표시명 |
+| `DOMESTIC_TICKER` | `379800` | 국내 매매 대상 (KODEX 미국S&P500) |
+| `DOMESTIC_TICKER_NAME` | `KODEX 미국S&P500` | 국내 종목 표시명 |
 | `NEWS_FEEDS` | Google News(나스닥), Yahoo Finance(QQQ) | AI 분석용 RSS, 콤마 구분 |
 | `NEWS_MAX_ITEMS` | `10` | 뉴스 헤드라인 최대 건수 |
 | `NEWS_TIMEOUT_SEC` | `8` | RSS 요청 타임아웃(초) |

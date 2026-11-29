@@ -277,11 +277,11 @@ IS_OVERSEAS_ENABLED   = os.getenv("IS_OVERSEAS_ENABLED", _overseas_default).lowe
 
 # 국내 ETF (해외와 동시 운용)
 IS_DOMESTIC_ENABLED   = os.getenv("IS_DOMESTIC_ENABLED", "True").lower() == "true"
-# T07 정정: 379800 은 "TIGER 미국나스닥100" 이 아니라 **"KODEX 미국S&P500TR"** 다.
+# T07 정정: 379800 은 "TIGER 미국나스닥100" 이 아니라 **"KODEX 미국S&P500"** 다. (이전 문서의 "TR" 표기는 낡았다 — 2026-11 KIS 앱 표시명 기준, 분기 분배형)
 # (나스닥100 ETF 는 379810 이다.) 매매 동작에는 영향이 없으나, 로그·문서에 종목명이
 # 틀리면 사용자가 다른 종목을 사고 있다고 오해한다.
 DOMESTIC_TICKER       = os.getenv("DOMESTIC_TICKER", "379800")
-DOMESTIC_TICKER_NAME  = os.getenv("DOMESTIC_TICKER_NAME", "KODEX 미국S&P500TR")
+DOMESTIC_TICKER_NAME  = os.getenv("DOMESTIC_TICKER_NAME", "KODEX 미국S&P500")
 
 # AI 분석용 뉴스 수집 (RSS, 콤마 구분으로 교체 가능)
 NEWS_FEEDS = [
