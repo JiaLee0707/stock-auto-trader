@@ -23,8 +23,13 @@ ROOT = Path(__file__).resolve().parent.parent
 # 메시지를 우리 코드가 만드는 예외. TradingHalted 는 메시지가 주문 방향·사유와 저장된 중단 사유로 만들어진다
 # (확정 — halt_trading 호출부 4곳(risk.py 3·reconcile.py 1)의 사유가 모두 코드가 만든 문구와 DB 값임을
 #  읽어서 확인했다. 호출부가 늘면 이 근거를 다시 확인해야 한다).
+# FetchError·RowError (bars_update.py, T11a): 메시지는 코드가 만든 고정 문구, 행 인덱스, 필드 키 이름, HTTP 상태 코드와
+# 문서의 응답 코드(rt_cd·msg_cd — 서버가 돌려준 값이며 길이 제한은 없다)뿐이다. 외부 예외는 exc_summary(타입)로만 들어가고
+# 받은 값은 넣지 않는다(tests/test_bars_update.py::test_error_messages_contain_no_response_values 가 고정).
+# raise 가 늘면 이 근거를 다시 확인해야 한다.
 SAFE_HANDLER_TYPES = frozenset({
     "TradingHalted", "DuplicateOrderBlocked", "EquityUnavailable", "DatabaseUnavailable", "BaselineError",
+    "FetchError", "RowError",
 })
 # 예외를 넘겨도 문구가 나가지 않는 호출
 _SAFE_CALLEES = frozenset({

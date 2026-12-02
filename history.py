@@ -28,10 +28,10 @@
     종료일자 기준 100건 제한이다 → 초과분은 호출자가 기간을 나눠 여러 번 호출해야 한다.
   두 경우 모두 "기간을 나눠 여러 번 호출"하는 방식은 가능하지만, 저장소 코드에는 아직 없다.
 
-**미구현(확인 필요)**: KIS 일봉 응답에서 종가 외의 필드명(날짜/시가/고가/저가/거래량)은
-공식 샘플에서 확인하지 못했다(`output2` 를 DataFrame 으로 넘길 뿐 키를 열거하지 않음).
-절대 규칙 4에 따라 추측 구현을 하지 않고 `kis_rows_to_bars()`가 NotImplementedError를 낸다.
-그때까지 확보 경로 (2)는 쓸 수 없어, **CSV 직접 입력 경로만 사용 가능**하다.
+**국내 일봉 갱신 (T11a)**: 국내 일봉(`inquire-daily-itemchartprice`)의 응답 필드는 `docs/kis_api_fields.md` §4 로 확인됐다.
+`python -m bars_update` 가 원주가(`FID_ORG_ADJ_PRC=1`)로 받아 이 캐시에 이어 붙인다(겹치는 날짜의 종가가 다르면 쓰지 않음).
+**미구현(확인 필요)**: 해외 일봉 응답의 날짜/시가/고가/저가/거래량 필드명은 확인하지 못했다.
+절대 규칙 4에 따라 추측 구현을 하지 않고 `kis_rows_to_bars()`가 NotImplementedError를 낸다(국내는 `bars_update.rows_to_bars`).
 """
 import csv
 import json
