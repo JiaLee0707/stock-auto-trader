@@ -35,7 +35,7 @@ grep "🔒 현재 모드" logs/bot.log | tail -1
 
 ## 1. 매수 체결 후: 체결 조회 결과 ↔ KIS 앱 주문 내역 일치 확인
 
-**참고(T09b-6)**: 기본 설정(`USE_INDICATORS=True`)에서는 확정 일봉 캐시(`data/bars/종목코드.csv`)가 있어야 매수 신호가 납니다. 캐시가 없으면 `HOLD (INDICATOR_UNAVAILABLE)`로 매수가 보류되고, 마지막 봉이 직전 거래일보다 `BARS_MAX_LAG_SESSIONS`(기본 0) 거래일을 넘겨 오래돼도 보류됩니다(청산은 계속). 일봉이 없거나 낡으면 이 절의 주문은 나가지 않습니다.
+**참고(T09b-6)**: 기본 설정(`USE_INDICATORS=True`)에서는 확정 일봉 캐시(`data/bars/종목코드.csv`)가 있어야 매수 신호가 납니다. 캐시가 없으면 `HOLD (INDICATOR_UNAVAILABLE)`로 매수가 보류되고, 마지막 봉이 직전 거래일보다 `BARS_MAX_LAG_SESSIONS`(기본 0) 거래일을 넘겨 오래돼도 보류됩니다(청산은 계속). 일봉이 없거나 낡으면 이 절의 주문은 나가지 않습니다. 일봉은 `python -m bars_update`(미리보기)와 `--write`로 갱신합니다(README의 "일봉 갱신" 절).
 
 **전제**: 모의 서버로 주문이 한 건 이상 나간 뒤에 합니다. 진입 신호가 나야 주문이 생기므로 첫 실행만으로는 주문이 없을 수 있습니다.
 신호를 기다리지 않고 주문을 내려면 5절의 수동 주문 도구(`python -m manual_order`)를 쓸 수 있습니다.

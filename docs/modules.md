@@ -1,6 +1,6 @@
 # 모듈 구조 (AGENTS.md에서 이동)
 
-## 모듈 구조 (T09b-5 시점으로 갱신)
+## 모듈 구조 (T11a 시점으로 갱신)
 ```
 config.py         설정(env 엄격 파싱), assert_order_allowed()·live_guard_error(), mask(), bot_mode_error()(DB 모드 판정, 순수). 옛 설정명 경고
 db.py             sqlite3 상태 저장소(positions·orders·equity_log·kv·halt_events·realized_pnl·ai_scores). 마이그레이션 현재 v5. DB 모드 기록(verify_bot_mode·has_state_history, kv `bot_mode`)
@@ -15,6 +15,7 @@ exit_rules.py     evaluate_exit() — 청산 규칙 (순수 함수)
 sizing.py         compute_qty() — 수량 계산·자본 상한 (순수 함수)
 indicators.py     rsi/bollinger/sma/atr (순수) + fetch_closes/evaluate_or_none (I/O)
 history.py        일봉 CSV 캐시(data/bars), get_confirmed_bars(당일 미확정 봉 제외)
+bars_update.py    국내 일봉 갱신 도구(python -m bars_update [--write]). KIS 일봉(원주가)을 받아 history 캐시 뒤에 이어 붙임. 기본은 미리보기, 모의 전용, 조회만(주문·DB 없음), 겹치는 날짜의 종가가 하나라도 다르면 쓰지 않음(T11a)
 market_calendar.py  exchange_calendars 래퍼 — 개장·휴장·주문 구간(안전 마진)
 kis_overseas.py   KIS 해외 API. request_read(재시도 가능)/request_order(재시도 없음), _request는 조회용 하위 호환 별칭
 kis_domestic.py   KIS 국내 API. order_body/send_order/get_order_status/get_all_holdings, cancel_order 미구현
@@ -25,5 +26,5 @@ main.py           1시간 스케줄러. 시작 시 DB 검증·가드(_verify_db_
 ```
 미사용(T09b 시점): `broker.py`(어댑터 — `_run_cycle`이 받기만 하고 호출하지 않음), `trader._check_sell`(운영 호출 없음, 테스트만 부름). T12에서 통합·삭제를 결정합니다.
 
-예외 문구 규약(T09b-5): `tests/test_exc_leak_scan.py` 가 루트 `*.py`(errfmt.py 제외)를 AST 로 검사해 예외 문구가 로그·DB 사유로 새는 코드를 막습니다. 메시지를 이 프로젝트 코드가 만드는 예외(`SAFE_HANDLER_TYPES`: TradingHalted·DuplicateOrderBlocked·EquityUnavailable·DatabaseUnavailable·BaselineError)를 잡는 핸들러만 `{e}` 를 쓸 수 있습니다.
+예외 문구 규약(T09b-5): `tests/test_exc_leak_scan.py` 가 루트 `*.py`(errfmt.py 제외)를 AST 로 검사해 예외 문구가 로그·DB 사유로 새는 코드를 막습니다. 메시지를 이 프로젝트 코드가 만드는 예외(`SAFE_HANDLER_TYPES`: TradingHalted·DuplicateOrderBlocked·EquityUnavailable·DatabaseUnavailable·BaselineError·FetchError·RowError)를 잡는 핸들러만 `{e}` 를 쓸 수 있습니다.
 
