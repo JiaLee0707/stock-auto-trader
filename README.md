@@ -1,526 +1,325 @@
-# 나스닥 스노볼 자동 거래 봇
+# KIS ETF 자동매매 봇 (나스닥 스노우볼)
 
-## 개요
+한국투자증권(KIS) OpenAPI로 국내 상장 ETF를 자동매매하는 Python 3.12 봇. 해외 ETF(QQQ) 코드는 있으나 체결조회·취소·시장가가 미구현이라 꺼 두며(`IS_OVERSEAS_ENABLED=false`), 켜면 시작 시 종료합니다.
+macOS 로컬에서 `schedule`로 1시간 주기 실행.
 
-이 나스닥 주식을 위한 종합적인 자동 거래 봇은 AI 기반 시장 감정 분석과 체계적인 거래 규칙을 결합하여 투자 결정을 자동화합니다. 강력한 오류 처리, 설정 관리, 프로덕션급 아키텍처를 포함합니다.
+## 현재 상태
 
-## 주요 기능
+**모의투자 검증 단계이며, 실전 투입 불가 상태입니다.**
 
-### 🤖 AI 시장 분석
-- **Gemini 통합** (`gemini-3.1-flash-lite`, `google-genai` SDK): Google의 고급 AI를 사용한 일간 시장 감정 분석
-- **감정 점수**: -100 (극도로 비관적)부터 +100 (극도로 낙관적)
-- **스마트 의사결정**: 시장 상황에 따른 AI 기반 매수/매도 추천
-- **위험 평가**: AI 점수가 임계값 이하일 때 거래 방지
+- 매도 체결이 **한 번도 발생한 적이 없음** — 익절/손절 로직이 실제로 발동한 실적 없음
+- 이 사실은 `logs/bot.log`로 확인 가능. 2026-10-18 기준 "매도"가 들어간 줄 39건 중 13건이 `매도 조건 미충족`이고, 매도 주문 실행 기록은 0건이다 (`grep -cE "매도 주문 완료" logs/bot.log` → 0, 매수 주문 완료는 9건)
+- 자동화 테스트는 **T01에서 최소 도입** (pytest). 지표 특성화·실전 가드에서 시작해 T08에서 판단 로직 전체(`tests/test_decide.py`)로 넓어짐
+- 실전 가드가 **T01/T01b에서 추가됨**. `IS_MOCK_TRADING=false`(실전)이고 `CONFIRM_LIVE=YES_I_UNDERSTAND`가 없으면 시작 즉시 종료하며, 주문 함수(`buy_shares`·`sell_all`·`buy_domestic`·`sell_domestic_all`·`send_order`·`cancel_order`)도 직접 호출 시 차단 (`tests/test_live_guard.py`)
 
-### 📊 자동 거래 로직
-**매수 조건 (모두 필요):**
-1. `DIP_THRESHOLD` (-1.5% 기본값) 범위 내 가격 하락
-2. `AI_SCORE_FLOOR` (-50 기본값) 이상의 AI 감정 점수
-3. 오늘 이미 매수하지 않음 (중복 매수 방지)
+## 판단과 실행의 분리 (T08)
 
-**매도 조건:**
-- 익절: 수익률 ≥ `TAKE_PROFIT_THRESHOLD` (5% 기본값) → 전량 매도
-- 손절 로직은 미구현 (Phase 2 로드맵 항목)
-
-### 🔄 강력한 아키텍처
-- **모듈 설계**: 실행 경로 기준 6개 모듈 (config, state, kis_overseas, ai_analyzer, trader, main)
-- **오류 복구**: 네트워크 장애 및 API 문제의 원활한 처리
-- **스케줄 통합**: 자동화된 시간별 거래 주기
-- **상태 관리**: 일별 매수 플래그와 자동 날짜 기반 리셋
-
-### 🎯 포지션 관리
-- **정수 수량 매수**: KIS 해외주식 현금 매수 주문 (`ORD_DVSN=00` 지정가)
-- **동적 포지션 크기 조정**: 총자산의 `BUY_RATIO`(30%), 예수금의 99% 한도 내
-- **위험 제한**: 1주 가격보다 예산이 작으면 매수하지 않음
-
-## 시스템 아키텍처
-
-### 핵심 모듈
-
-#### 1. **config.py**
-- `.env` 파일에서 설정 로드
-- 모의/실제 거래 모드 전환
-- API 엔드포인트 설정
-- 거래 매개변수 검증
-
-#### 2. **state.py**
-- 싱글톤 상태 관리
-- 일별 매수 플래그 추적
-- 자동 날짜 기반 리셋 (자정)
-- 스레드 안전 연산
-
-#### 3. **kis_overseas.py**
-- **KIS API 통합**: 완전한 해외 주식 API 지원
-- **토큰 관리**: 자동 토큰 갱신 및 캐싱 (24시간 유효성)
-- **시장 데이터**: 실시간 가격 및 포트폴리오 잔고
-- **거래 연산**: 매수 및 매도 주문 실행
-- **오류 처리**: 포괄적인 예외 관리
-
-#### 4. **ai_analyzer.py**
-- **Gemini API 통합**: 시장 감정 분석
-- **JSON 응답 파싱**: 구조화된 감정 점수
-- **대체 로직**: 오류 시 원활한 전환
-- **로깅**: 상세 분석 기록
-
-#### 5. **trader.py**
-- **거래 로직**: 매수/매도 의사 결정 알고리즘
-- **포지션 관리**: 위험 계산 및 크기 조정
-- **주문 실행**: KIS API와의 통합
-- **상태 추적**: 매수/매도 플래그 관리
-
-#### 6. **main.py**
-- **스케줄러**: 시간별 거래 주기 관리
-- **오류 복구**: 네트워크 및 API 장애 처리
-- **로깅**: 포괄적인 실행 기록
-- **우아한 종료**: 키보드 인터럽트 처리
-
-### 지원 모듈
-
-#### 7. **trading_strategy.py** — 현재 실행 경로에서 미사용 (향후 확장용)
-- **자산 관리**: TradingTarget / AssetManager
-- **포지션 크기 조정**: PositionSizer (국내·해외 주문 수량 계산)
-- **리스크 지표**: PortfolioAnalyzer
-- **신호 생성**: SignalGenerator
-
-#### 8. **utils.py** — 현재 실행 경로에서 미사용 (향후 확장용)
-- **로깅 유틸리티**: TradingLogger
-- **데이터 검증**: DataValidator
-- **수학 유틸리티**: MathUtils (수량·손익 계산)
-- **시간·설정 관리**: TimeUtils, ConfigManager
-
-#### 9. **kis_domestic.py**
-- **스캐폴드**: Phase 2 확장용 (모든 함수가 `NotImplementedError`)
-- **국내 ETF**: TIGER 미국나스닥100 (379800) 등 예정
-- **플레이스홀더**: 인터페이스만 정의됨
-
-## 기술적 사양
-
-### 거래 매개변수
-
-#### 환경 변수
-```env
-# KIS API 자격 증명 (모의/실전 분리 권장)
-IS_MOCK_TRADING=True                  # 실제 거래 시 False로 설정
-
-KIS_MOCK_APP_KEY=your_mock_app_key
-KIS_MOCK_APP_SECRET=your_mock_app_secret
-KIS_MOCK_ACCOUNT_NO=XXXXXXXX-XX
-
-KIS_REAL_APP_KEY=your_real_app_key
-KIS_REAL_APP_SECRET=your_real_app_secret
-KIS_REAL_ACCOUNT_NO=XXXXXXXX-XX
-
-# 단일 키만 쓸 경우 아래도 동작 (fallback)
-# KIS_APP_KEY / KIS_APP_SECRET / KIS_ACCOUNT_NO
-
-# Gemini AI
-GEMINI_API_KEY=your_gemini_api_key_here
-
-# 투자 대상
-TARGET_TICKER=QQQ
-TARGET_TICKER_NAME=Invesco QQQ Trust
-
-# 거래 매개변수
-BUY_RATIO=0.30
-DIP_THRESHOLD=-1.5
-TAKE_PROFIT_THRESHOLD=5.0
-AI_SCORE_FLOOR=-50
-```
-
-`config.py`는 `IS_MOCK_TRADING` 값에 따라 KIS 도메인과 키를 자동 전환합니다.
-- 모의투자: `openapivts.koreainvestment.com:29443`, 토큰 캐시 `token_cache_mock.json`
-- 실전투자: `openapi.koreainvestment.com:9443`, 토큰 캐시 `token_cache_real.json`
-
-#### 기본값
-- **매수 비율 (Buy Ratio)**: 총 포트폴리오의 30%
-- **하락 임계값 (Dip Threshold)**: 1.5% 가격 하락
-- **익절 (Take Profit)**: 5% 수익 목표
-- **AI 점수 하한 (AI Score Floor)**: -50 (허용 가능한 최소 감정 점수)
-
-### API 통합
-
-#### KIS API 엔드포인트
-- **토큰 관리**: `/oauth2/tokenP` (24시간 캐시)
-- **시세 조회**: `/uapi/overseas-price/v1/quotations/price`
-- **포트폴리오 잔고**: `/uapi/overseas-stock/v1/trading/inquire-balance`
-- **원화 예수금 조회**: `/uapi/domestic-stock/v1/trading/inquire-balance` (외화 예수금이 0일 때)
-- **주문 실행**: `/uapi/overseas-stock/v1/trading/order` (매수·매도 공통)
-- **환율**: 두나무 시세 API (`quotation-api-cdn.dunamu.com`), 실패 시 1350원 기본값
-
-#### Gemini API 통합
-- **모델**: `gemini-3.1-flash-lite`
-- **SDK**: `google-genai` (`genai.Client`)
-- **응답 형식**: JSON 전용 (`response_mime_type="application/json"`)
-- **온도 (Temperature)**: 0.2 (통제된 응답)
-- **대체 로직**: 오류 발생 시 기본 중립 점수(0) 사용
-
-### 성능 특성
-
-#### 리소스 사용량
-- **메모리**: ~50-100 MB (안정 상태)
-- **CPU**: 최소 (I/O 바운드 연산)
-- **네트워크**: 사이클당 ~10-20 API 호출
-
-#### 실행 시간
-- **사이클 시간**: 1-3분
-- **빈도**: 시간당
-- **시작 시간**: 2-5초
-- **쿨다운**: 스케줄 체크 간 30초
-
-## 프로젝트 구조
+**매매 판단은 `strategy.decide()` 하나이며, 순수 함수입니다** — I/O·시간 조회·DB 접근이 없습니다.
+`trader.py` 는 오케스트레이션만 합니다: 데이터 수집 → `decide()` → 주문 → DB 갱신.
+목적은 **백테스트와 실전이 같은 판단 함수를 쓰게** 하는 것입니다.
 
 ```
-stock-auto-trader/
-├── .claude/                    # Claude 설정
-│   ├── commands.py             # 명령 정의
-│   └── CHANGES-LOG.md          # 변경 이력
-├── .env                        # 환경 변수 (커밋 금지)
-├── .gitignore                  # Git 제외 목록
-├── requirements.txt            # Python 의존성
-├── main.py                     # 메인 스케줄러 (1시간 주기)
-├── config.py                   # 설정 관리
-├── state.py                    # 당일 매수 상태 추적
-├── kis_overseas.py             # KIS 해외주식 API
-├── kis_domestic.py             # 국내 ETF API (Phase 2 스켈레톤)
-├── ai_analyzer.py              # Gemini 시장 분석
-├── trader.py                   # 핵심 매매 로직
-├── trading_strategy.py         # 확장 전략 (현재 미사용)
-├── utils.py                    # 유틸리티 (현재 미사용)
-├── token_cache_mock.json       # 모의투자 토큰 캐시
-├── token_cache_real.json       # 실전투자 토큰 캐시
-├── logs/                       # 실행 로그
-│   └── bot.log                 # 봇 로그
-├── README.md                   # 프로젝트 문서
-├── TRADING_BOT_README.md       # 빠른 실행 가이드
-├── DEVELOPMENT-GUIDE.md        # 개발 가이드
-├── TROUBLESHOOTING.md          # 문제 해결 가이드
-├── run_instructions.md         # 실행 안내
-└── project_summary.md          # 프로젝트 요약
+config/설정 ──┐
+확정 일봉 ────┼→ MarketSnapshot ─┐
+브로커 잔고 ──┼→ AccountView    ─┼→ strategy.decide() ─→ Decision ─→ trader (주문·DB)
+상태 DB ──────┴→ PositionView/DayCounters ─┘   (순수)                      (부작용)
 ```
 
-## 시작하기
+부작용이 있는 안전장치들은 **일부러 `decide()` 밖에** 둡니다 — 주문 함수의
+`config.assert_order_allowed()` 실전 가드, `EXTERNAL` 매도 차단, 주문 직전 중복 확인,
+주문 직전 브로커 잔고 재확인입니다. 이들을 판단 함수로 끌어오면 조회 실패 시
+"모르는 값을 판단 입력으로" 넣게 됩니다.
 
-### 필수 조건
-1. **Python 3.12+** (프로젝트는 3.12.15에서 개발·운영)
-2. **가상 환경** (`.venv`)
-3. **인터넷 연결**
-4. **API 자격 증명** (KIS 및 Gemini)
+### 동작이 바뀐 부분: 지표는 **확정 봉**만 씁니다
 
-### 설치 단계
+판단에 쓰는 종가는 **전일까지의 확정 종가**입니다(`history.get_confirmed_bars`, T02).
+**장중에 형성 중인 당일 봉은 신호에 들어가지 않습니다.** T07까지는 KIS 일봉(당일 봉 포함)을
+그대로 썼기 때문에, 오전에 매수 조건이 충족됐다가 그 봉이 다시 그려지면서 오후에
+미충족으로 뒤집힐 수 있었습니다. 이제 판단은 하루 동안 고정되고 **주문만** 장중에 나갑니다.
 
-#### 1. 가상 환경 생성
+백테스트의 체결 가정은 `BACKTEST_FILL_MODEL`(기본 `next_open`)로 명시합니다 —
+"전일 확정 종가로 신호를 내고 다음 거래일 시가에 체결된다"는 가정입니다.
+실전은 신호가 나온 사이클의 장중 가격으로 주문하므로, 이 차이를 백테스트 결과에
+적용할 때 반드시 고려해야 합니다.
+
+상세한 배경과 근거는 [docs/archive/REVIEW_PROMPT.md](docs/archive/REVIEW_PROMPT.md) 참고.
+
+## 설치
+
 ```bash
+cd /Users/jia/Documents/project/stock-auto-trader
 python3 -m venv .venv
-source .venv/bin/activate  # Windows: .venv\Scripts\activate
+.venv/bin/python -m pip install -r requirements.txt
 ```
 
-#### 2. 의존성 설치
-```bash
-pip install --upgrade pip
-pip install -r requirements.txt
-```
+`.venv/bin/python` 을 직접 사용하거나, `.envrc`(direnv)가 있으면 `.venv/bin/activate`가 자동 실행됩니다.
 
-패키지를 새로 설치·업그레이드한 뒤에는 `requirements.txt`를 갱신합니다.
+Python 버전: `.python-version` = `3.12.15`
 
-```bash
-# 방법 1: 현재 환경을 그대로 고정 (권장)
-.venv/bin/python -m pip freeze > requirements.txt
+## 환경 변수
 
-# 방법 2: 특정 패키지만 최소 의존성 기준으로 추가
-.venv/bin/python -m pip install <패키지>
-# → requirements.txt에 직접 한 줄 추가 (버전 고정: 패키지==버전)
-```
+`.env` 파일에 설정합니다. **실제 키 값은 이 문서/저장소에 절대 기재하지 마세요.**
 
-`pip freeze`는 전이 의존성까지 전부 기록하므로 재현성은 높지만 목록이 길어집니다.
-패키지를 지운 뒤에는 freeze 결과에서도 빠지므로, 불필요한 패키지가 requirements에 남지 않습니다.
+`config.py`에서 실제로 읽는 변수 전체 목록입니다 (기본값은 코드 기준).
 
-#### 3. 환경 설정
-API 키와 거래 매개변수로 `.env` 파일 편집:
+| 변수 | 기본값 | 설명 |
+|---|---|---|
+| `IS_MOCK_TRADING` | `True` | **모드 판정의 유일한 기준.** `true`/`false`(대소문자 무시)만 허용. 그 외 값이면 즉시 종료. `true`=모의(openapivts:29443), `false`=실전(openapi:9443) |
+| `CONFIRM_LIVE` | (없음) | `IS_MOCK_TRADING=false`(실전)일 때 `YES_I_UNDERSTAND`여야 시작·주문. 없으면 즉시 종료 (T01b) |
+| `TRADING_MODE` | (유도값) | **모드 판정에 쓰지 않음.** 표시용 읽기 전용 값으로 `IS_MOCK_TRADING`에서 유도(`paper`/`live`). 환경변수로 다른 값을 넣으면 즉시 종료 (T01b) |
+| `KIS_MOCK_APP_KEY` / `KIS_APP_KEY` | (없음) | 모의투자 앱키. `KIS_MOCK_*` 우선, 없으면 `KIS_APP_KEY` fallback |
+| `KIS_MOCK_APP_SECRET` / `KIS_APP_SECRET` | (없음) | 모의투자 시크릿 |
+| `KIS_MOCK_ACCOUNT_NO` / `KIS_ACCOUNT_NO` | (없음) | 모의투자 계좌번호 (`XXXXXXXX-XX`) |
+| `KIS_REAL_APP_KEY` / `KIS_APP_KEY` | (없음) | 실전 앱키. `KIS_REAL_*` 우선, 없으면 `KIS_APP_KEY` fallback |
+| `KIS_REAL_APP_SECRET` / `KIS_APP_SECRET` | (없음) | 실전 시크릿 |
+| `KIS_REAL_ACCOUNT_NO` / `KIS_ACCOUNT_NO` | (없음) | 실전 계좌번호 |
+| `GEMINI_API_KEY` | (없음) | Gemini 시장 분석용 키 |
+| `TARGET_TICKER` | `QQQ` | 해외 매매 대상 |
+| `TARGET_TICKER_NAME` | `QQQ` | 해외 종목 표시명 |
+| `IS_OVERSEAS_ENABLED` | 모의=`True`, 실전=`False` | 해외 운용 여부. 실전 소액자본은 QQQ 1주(약 98만원)를 못 사서 기본 비활성 |
+| `IS_DOMESTIC_ENABLED` | `True` | 국내 ETF 운용 여부 |
+| `DOMESTIC_TICKER` | `379800` | 국내 매매 대상 (KODEX 미국S&P500) |
+| `DOMESTIC_TICKER_NAME` | `KODEX 미국S&P500` | 국내 종목 표시명 |
+| `NEWS_FEEDS` | Google News(나스닥), Yahoo Finance(QQQ) | AI 분석용 RSS, 콤마 구분 |
+| `NEWS_MAX_ITEMS` | `10` | 뉴스 헤드라인 최대 건수 |
+| `NEWS_TIMEOUT_SEC` | `8` | RSS 요청 타임아웃(초) |
+| `RISK_PER_TRADE_PCT` | `1.0` | 1회 매매에서 감수할 최대 손실(자산 대비 %). 손절 시 손실이 이 값을 넘지 않게 수량 결정 (T07) |
+| `MAX_POSITION_PCT` | `45.0` | 한 종목 최대 투입 금액 (자산 대비 %). 위험 기준이 허용해도 이 선은 넘지 않음 (T07) |
+| `MAX_OPEN_POSITIONS` | `2` | 동시 보유 종목 수 상한. 도달 시 신규 진입만 차단(청산은 계속) (T07) |
+| `MAX_TOTAL_EXPOSURE_PCT` | `90.0` | 총 노출(보유 평가액 합계) 상한 (자산 대비 %) (T07) |
+| `CAPITAL_CAP_KRW` | `0` | 사용 자본 상한(원). **`0` = 상한 없음**. 설정하면 equity와 cash를 **둘 다** 이 값으로 제한해 모의투자에서도 실전 규모로 사이징 (T07) |
+| `TELEGRAM_BOT_TOKEN` | (없음) | 텔레그램 봇 토큰. **`TELEGRAM_CHAT_ID`와 둘 다 있어야** 알림을 보낸다. 없으면 알림은 로그로만 남는다. 값은 `.env`에만 두고 채팅·로그에 붙이지 않는다 (T09a) |
+| `TELEGRAM_CHAT_ID` | (없음) | 알림을 받을 텔레그램 채팅 ID (T09a) |
+| `HALT_FILE` | (프로젝트 루트의 `HALT`) | 비상정지 파일 경로. 이 파일이 있으면 매수·매도 모두 중단. 상대경로는 프로젝트 루트 기준. 사람이 직접 지워야 풀린다 (T09a) |
+| `MAX_DRAWDOWN_PCT` | `10.0` | `CAPITAL_CAP_KRW` 기준 고점 대비 하락 한도(%). 0 이하·100 초과면 시작 거부. **국내 사이클마다 평가하고, 한도에 닿으면 RISK 중단을 겁니다(T09b-2b)** |
+| `DAILY_LOSS_LIMIT_PCT` | `3.0` | `CAPITAL_CAP_KRW` 기준 당일 손실 한도(%). 0 이하·100 초과면 시작 거부. **국내 사이클마다 평가하고, 한도에 닿으면 RISK 중단을 겁니다(T09b-2b)** |
+| `HALT_ACTION` | `hold` | 중단 시 보유 포지션 처리. `hold`만 구현, `liquidate`는 시작 시 거부 (T09b) |
+| `GEMINI_TIMEOUT_SEC` | `30` | Gemini 요청 제한시간(초). 0 초과 300 이하. 응답이 멈춰 매매 사이클이 밀리는 것을 막는다 (T09b) |
+| `MAX_CONSECUTIVE_ERRORS` | `5` | 매매 사이클이 이 횟수만큼 **연속으로** 대조·API·네트워크 오류로 실패하면 RISK 중단을 겁니다(1시간 주기라 5회 = 5시간). 1 이상의 정수여야 하고 아니면 시작 거부. 정상 완료한 사이클이 한 번 있으면 0으로 돌아가며, 프로세스 메모리에만 있어 재시작하면 0에서 시작합니다 (T09b-2c) |
+| `UNKNOWN_TIMEOUT_MINUTES` | `120` | 응답 불명(UNKNOWN) 주문이 생성 후 이 시간(분) 이상 확정되지 않으면 RISK 중단을 겁니다. 0 초과의 유한한 숫자여야 하고 아니면 시작 거부. `ORDER_TIMEOUT_MINUTES`(미체결 취소 시도)와는 별개입니다 (T09b-2c) |
+| `BARS_MAX_LAG_SESSIONS` | `0` | 확정 일봉 최신성(T09b-6). 마지막 확정 봉이 직전 거래일보다 이 거래일 수를 넘겨 오래됐거나 최신성을 확인하지 못하면 **신규 매수만 보류**합니다(청산은 계속). 0 이상 5 이하의 정수여야 하고 아니면 시작 거부이며 끌 수 없습니다. 일봉은 매 거래일 개장 전에 `python -m bars_update --write`로 갱신해야 하며("일봉 갱신" 절) 갱신하지 않으면 그날 매수가 보류됩니다 (T09b-6, T11a) |
+| `DIP_THRESHOLD` | `-1.5` | 지표 폴백 시 평단 대비 매수 하락률(%) |
+| `USE_INDICATORS` | `True` | RSI+볼린저 지표 진입 사용 |
+| `RSI_PERIOD` | `14` | RSI 기간 |
+| `RSI_OVERSOLD` | `30` | 이하면 매수 후보 |
+| `RSI_OVERBOUGHT` | `70` | 이상이면 매도 후보 |
+| `BB_PERIOD` | `20` | 볼린저밴드 기간 |
+| `BB_NUM_STD` | `2.0` | 볼린저밴드 표준편차 배수 |
+| `TAKE_PROFIT_PCT` | `3.0` | 목표가 익절(%). 도달 시 **전량** 매도. 0 이하면 비활성 (T06) |
+| `STOP_LOSS_PCT` | `-3.0` | 손절선(%). 0 이하면 비활성 (T06) |
+| `STOP_LOSS_ATR_MULT` | `0` | ATR 손절 배수. `0`이면 끔. 켜면 고정 %와 ATR 기반 중 **더 넓은 쪽** (T06) |
+| `ATR_PERIOD` | `14` | ATR 기간 (T06) |
+| `MAX_HOLD_TRADING_DAYS` | `7` | 보유 **거래일** 초과 시 전량 청산. 휴장일은 세지 않음 (T06) |
+| `TRAILING_STOP_ENABLED` | `false` | 트레일링 스톱 사용 여부 (T06) |
+| `TRAILING_ACTIVATE_PCT` | `2.0` | 이 수익률을 넘긴 뒤에 트레일링 활성 (T06) |
+| `TRAILING_GAP_PCT` | `1.0` | 진입 후 고점 대비 이만큼 밀리면 청산 (T06) |
+| `OVERBOUGHT_EXIT_ENABLED` | `false` | RSI≥70 AND 종가≥BB상단을 청산 사유로 쓸지 (T06) |
+| `EXIT_ORDER_TYPE_STOP_LOSS` | `market` | 사유별 청산 주문 유형 (`market`/`limit`) (T06) |
+| `EXIT_ORDER_TYPE_TIME_EXIT` | `market` | 〃 (T06) |
+| `EXIT_ORDER_TYPE_TAKE_PROFIT` | `limit` | 〃 (T06) |
+| `EXIT_ORDER_TYPE_TRAILING` | `market` | 〃 (T06) |
+| `EXIT_ORDER_TYPE_OVERBOUGHT` | `market` | 〃 (T06) |
+| `AI_SCORE_FLOOR` | `-50` | 매수 허용 최소 AI 점수 |
+| `AI_FILTER_ENABLED` | `false` | AI 점수 필터 사용 여부. `false`(기본, T10a)면 점수를 매수 판단에 쓰지 않고 `ai_scores` 에 기록만 한다. `true`면 점수 < `AI_SCORE_FLOOR` 이거나 점수를 못 받았을 때(분석 실패) 신규 매수를 보류한다 |
+| `ENTRY_TREND_FILTER_ENABLED` | `false` | 진입 추세 필터(종가 > SMA) 사용 여부 (T08). 켜져 있는데 SMA를 계산할 수 없으면 **매수 보류** |
+| `ENTRY_TREND_SMA_PERIOD` | `200` | 추세 필터의 SMA 기간 (T08) |
+| `MAX_BUYS_PER_DAY` | `2` | 종목당 하루 최대 매수 횟수. **`0`이면 신규 매수 전면 차단** |
+| `MIN_BUY_INTERVAL_HOURS` | `2.0` | 직전 매수 후 최소 대기(시간), 2회차부터 |
+| `ORDER_TYPE` | `limit` | **매수** 주문 유형 기본값. 청산은 사유별 `EXIT_ORDER_TYPE_*` 가 우선 (T04/T06) |
+| `DB_PATH` | `data/bot.db` | 상태 SQLite 경로 (T03). 이 DB 를 처음 쓴 모드(모의/실전)를 기록하고 다른 모드로는 시작을 거부합니다(T09b-4). 실전에는 모의와 다른 새 경로를 쓰세요 |
+| `RECONCILE_AUTOFIX` | `false` | 브로커↔DB 불일치 시 자동 보정 여부. 기본은 보정 없이 **매매 중단**만 (T03) |
+| `ORDER_PRICE_TICKS` | `1` | 지정가를 현재가에서 몇 호가 옮길지. 매수 +N틱, 매도 −N틱. `0`이면 현재가 그대로 (T04) |
+| `ORDER_TIMEOUT_MINUTES` | `30` | 미체결 주문을 이 시간까지 기다렸다가 취소 (T04) |
+| `BACKTEST_FILL_MODEL` | `next_open` | 백테스트 체결 가정 (T08). `next_open`(신호 다음 거래일 시가) / `close` / `next_close`. 실전 판단에는 쓰이지 않음 |
 
-```env
-# 거래 모드 (테스트 시작 시 True로 설정)
-IS_MOCK_TRADING=True
+`IS_MOCK_TRADING` 값에 따라 KIS 도메인, 키, 토큰 캐시 파일이 자동 전환됩니다.
+- 모의투자: `https://openapivts.koreainvestment.com:29443`, 캐시 `token_cache_mock.json`
+- 실전투자: `https://openapi.koreainvestment.com:9443`, 캐시 `token_cache_real.json`
 
-# 필수 API 키
-KIS_APP_KEY=your_kis_app_key
-KIS_APP_SECRET=your_kis_app_secret
-KIS_ACCOUNT_NO=XXXXXXXX-XX
-GEMINI_API_KEY=your_gemini_api_key
-
-# 투자 대상
-TARGET_TICKER=QQQ
-TARGET_TICKER_NAME=Invesco QQQ Trust
-
-# 거래 매개변수
-BUY_RATIO=0.30
-DIP_THRESHOLD=-1.5
-TAKE_PROFIT_THRESHOLD=5.0
-AI_SCORE_FLOOR=-50
-```
-
-#### 4. 봇 실행
-```bash
-python main.py
-```
-
-### 모니터링
-- **로그**: `tail -f logs/bot.log`
-- **실행 상태**: 콘솔 출력
-- **오류 보고**: 상세한 오류 로깅
-
-## 개발 가이드
-
-### 모듈 구조
-
-각 모듈은 특정 목적을 수행합니다:
-
-#### **config.py** - 설정 관리
-- `.env` 파일에서 환경 변수 로드
-- 거래 매개변수 설정
-- API 엔드포인트 구성
-- 설정 검증
-
-#### **state.py** - 상태 관리
-- 일별 거래 상태 추적
-- 매수/매도 플래그 관리
-- 자동 일별 리셋
-- 싱글톤 패턴 구현
-
-#### **kis_overseas.py** - KIS API 통합
-- 토큰 관리 및 캐싱
-- 시장 데이터 검색
-- 주문 실행
-- 오류 처리
-
-#### **ai_analyzer.py** - AI 시장 분석
-- Gemini API 통합
-- 시장 감정 분석
-- JSON 응답 파싱
-- 대체 로직
-
-#### **trader.py** - 거래 로직
-- 매수/매도 의사 결정 알고리즘
-- 포지션 관리
-- 위험 계산
-- 상태 통합
-
-#### **main.py** - 메인 스케줄러
-- 시간별 거래 주기
-- 오류 복구
-- 로깅
-- 우아한 종료
-
-### 개발 명령어
-
-다음 개발 명령어를 생성 및 사용하세요:
+## 실행
 
 ```bash
-# Setup: 프로젝트 초기화 및 의존성 설치
-source .venv/bin/activate && pip install -r requirements.txt
-
-# Run: 거래 봇 시작
-python main.py
-
-# Test: 구문 확인
-python3 -m py_compile *.py && echo 'Syntax check passed'
-
-# Logs: 최근 봇 로그 표시
-tail -20 logs/bot.log 2>/dev/null || echo 'No logs found'
+.venv/bin/python main.py
 ```
 
-## 테스트 및 검증
+시작 즉시 1회 실행 후 1시간 주기로 반복합니다. `Ctrl+C`로 종료.
+시작 로그 첫 줄에 현재 모드와 도메인 호스트명이 찍힙니다(키·계좌번호는 출력하지 않음).
 
-### 구문 확인
 ```bash
-python3 -m py_compile *.py
+grep "현재 모드" logs/bot.log | tail -1    # 예: 🔒 현재 모드: 모의 | 도메인: openapivts.koreainvestment.com
 ```
 
-### 임포트 테스트
-```python
-import config
-import state
-import kis_overseas
-import ai_analyzer
-import trader
-import main
+**실전 가드**: `IS_MOCK_TRADING=false`(실전)인데 `CONFIRM_LIVE=YES_I_UNDERSTAND`가 없으면
+어떤 API 호출보다 먼저 종료합니다. 또한 주문 함수(`buy_shares`·`sell_all`·`buy_domestic`·`sell_domestic_all`·`send_order`·`cancel_order`)가 각자 시작 시 같은 검사를 하고 `_submit_order`도 `orders` 기록 전에 같은 검사를 하므로,
+`main()`을 거치지 않고 직접 호출돼도 주문이 나가지 않습니다.
 
-print("모든 모듈 임포트 성공!")
-print(f"모의 거래 모드: {config.IS_MOCK}")
-print(f"대상 주식: {config.TARGET_TICKER}")
-```
+## 일봉 갱신 (T11a)
 
-### 환경 설정 테스트
+신호 계산은 `data/bars/종목코드.csv`의 확정 일봉을 씁니다("판단과 실행의 분리" 절의 확정 봉 설명). 이 CSV에 KIS 국내 일봉을 이어 붙이는 명령입니다. **모의 모드(`IS_MOCK_TRADING=True`)에서만** 실행되고, 조회만 하며 주문·DB는 건드리지 않습니다. 응답 필드의 근거는 `docs/kis_api_fields.md` §4입니다.
+
 ```bash
-python3 -c "
-from dotenv import load_dotenv
-load_dotenv()
-print('환경 설정 로드 성공')
-print(f'모의 거래 모드: {os.getenv(\"IS_MOCK_TRADING\")}')
-print(f'Gemini API 키 설정: {bool(os.getenv(\"GEMINI_API_KEY\"))}')
-"
+.venv/bin/python -m bars_update            # 미리보기 (저장하지 않음)
+.venv/bin/python -m bars_update --write    # 검증을 모두 통과했을 때만 저장
 ```
 
-## Phase 2 로드맵
+- 원주가(`FID_ORG_ADJ_PRC=1`)로 받습니다. 겹치는 날짜의 종가가 하나라도 다르거나 겹치는 날짜가 20개 미만이면 아무것도 쓰지 않습니다.
+- 새 봉은 CSV의 마지막 날짜 뒤에만 붙습니다. 빠진 거래일이 있거나 거래일이 아닌 날의 봉이 있으면 쓰지 않습니다. 오늘(KST)의 봉은 받지 않습니다.
+- 기존 CSV가 없으면 중단합니다(이어 붙이기 전용이라 처음 적재는 KRX CSV로 따로 해야 합니다).
+- 저장 전에 `data/bars/종목코드.csv.bak-날짜시각` 백업을 만들고, 저장 뒤 다시 읽어 대조합니다. 파일은 전체가 다시 쓰이며 숫자 표기가 `23745`에서 `23745.0`으로 바뀔 수 있지만 값은 같습니다.
+- 옵션: `--symbol 종목코드`, `--days N`(요청 구간 달력일, 30~200, 기본 140).
+- **매 거래일 첫 사이클 전에 `--write`로 직전 거래일 봉을 넣어야 합니다.** `BARS_MAX_LAG_SESSIONS`(기본 0)가 직전 거래일 봉이 없으면 신규 매수를 보류하며, 이 명령은 자동으로 돌지 않습니다.
 
-### 향후 기능
+## 모의 수동 주문 확인 (T09c)
 
-#### 1. 국내 ETF 지원
-- **구현**: `kis_domestic.py` 모듈
-- **대상**: TIGER 미국나스닥100 (379800)
-- **통합**: 해외 주식과 혼합 전략
+봇은 매수 신호가 나야만 주문을 내기 때문에, 신 TR_ID·지정가를 모의 서버가 받는지 확인할 주문이 없을 수 있습니다. 이 도구는 신호와 상관없이 **사람이 직접** 1주짜리 시험 주문을 냅니다. 모의투자에서만 동작하고, 기본은 미리보기라서 아무것도 보내지 않습니다. 저장소 루트에서 실행하고, 절차와 확인 항목은 [docs/manual_checks.md](docs/manual_checks.md) 5절에 있습니다.
 
-#### 2. 향상된 위험 관리
-- **손절매**: 동적 손절매 구현
-- **포지션 크기 조정**: 켈리 기준, 고정 비율 방식
-- **포트폴리오 재조정**: 자산 할당 유지
-
-#### 3. 성과 분석
-- **상세 거래 로그**: 전체 거래 기록
-- **성과 분석**: 승리율, 평균 수익률
-- **자동 보고서**: 일일/주간 성과 요약
-
-#### 4. 추가 기능
-- **다중 자산 지원**: QQQ 외 추가 자산
-- **알림 시스템**: SMS/이메일 알림
-- **모의 거래**: 위험 없는 테스트 환경
-- **백테스팅**: 과거 전략 검증
-
-## 보안 고려 사항
-
-### 민감한 데이터 보호
-- **API 키**: `.env` 파일에 저장 (코드에 저장 금지)
-- **토큰 캐싱**: 보안 토큰 저장 및 유효기간 설정
-- **설정 파일**: 적절한 파일 권한 설정 (`chmod 600 .env`)
-
-### 모범 사례
-- **가상 환경**: 의존성 격리
-- **입력 검증**: 모든 사용자 입력 검증
-- **오류 처리**: 민감한 정보 노출 없이 원활한 실패
-- **로깅**: 민감한 정보 없이 로깅
-
-## 문제 해결
-
-### 일반적인 문제와 해결책
-
-#### 문제 1: 임포트 오류
-**문제**: 모듈 임포트 시 `ModuleNotFoundError` 발생
-
-**해결책**:
 ```bash
-# 의존성 재설치
-pip install -r requirements.txt
-
-# 가상 환경 확인
-which python
-pip list
+.venv/bin/python -m manual_order buy              # 미리보기(아무것도 보내지 않음)
+.venv/bin/python -m manual_order buy --send       # 화면의 확인 문장을 그대로 입력하면 1주 지정가 매수를 낸다
+.venv/bin/python -m manual_order sell [--send]    # 봇이 산 포지션이 있을 때만
+.venv/bin/python -m manual_order sell --market [--send]   # 시장가 매도 시험(매도 전용). 확인 문장이 따로 있다
+.venv/bin/python -m manual_order settle           # 체결 결과를 DB 에 반영한다(주문은 내지 않는다)
 ```
 
-#### 문제 2: API 설정
-**문제**: 환경 변수가 없습니다
+종목은 `DOMESTIC_TICKER`, 수량은 1주(`MANUAL_ORDER_MAX_QTY`, 환경변수로 바꿀 수 없음), 주문은 지정가이고, 매도에 `--market` 을 붙일 때만 시장가(`ORD_DVSN=01`, 가격 지정 없음)입니다. 시장가는 `MOCK SELL <종목코드> 1 MARKET` 문장을 직접 입력해야 나가고(지정가 문장으로는 나가지 않습니다), 매수에 `--market` 을 붙이면 DB·API 에 닿기 전에 거부합니다(종료 코드 1). 시장가 시험의 절차와 2026-11-25 관찰 기록은 `docs/manual_checks.md` 5절에 있습니다(1건이라 일반화하지 않습니다). 전송은 봇과 같은 `_submit_order`(킬스위치 포함) 한 곳으로만 나가고, 주문 구간이 아니면 거부합니다. 국내 취소가 구현돼 있지 않아 체결되지 않은 주문은 KIS 모의 앱에서 직접 취소해야 합니다. 봇(`main.py`)이 실행 중일 때는 쓰지 마세요.
 
-**해결책**:
+## 매매 중단과 재개 (T03·T09a)
+
+봇은 상태를 믿을 수 없을 때 스스로 멈춥니다. 멈춘 이유에 따라 막히는 범위가 다릅니다.
+
+| 종류 | 언제 | 막히는 것 |
+|---|---|---|
+| STATE | 브로커 보유와 DB 포지션이 어긋나는 등(`reconcile`) 상태를 믿을 수 없을 때 | 매수·매도 모두 (보유 종목도 정리되지 않음) |
+| RISK | 손실 한도. **낙폭·일일 손실 한도, 손익 미확인 매도, 기준선 손상은 국내 사이클이 평가해 걸고(T09b-2b), 연속 사이클 오류(`MAX_CONSECUTIVE_ERRORS`)와 응답 불명(UNKNOWN) 주문 시한 초과(`UNKNOWN_TIMEOUT_MINUTES`)는 `main.job()` 이 겁니다(T09b-2c)** | 신규 매수만 (청산·손절은 계속) |
+| HALT 파일 | 사람이 프로젝트 루트(또는 `HALT_FILE` 경로)에 파일을 만들었을 때 | 매수·매도 모두 |
+
+중단 상태나 HALT 파일을 읽다가 실패해도 모든 주문을 막습니다(실패 시 닫힘).
+중단 중에는 매 사이클 `🚨` CRITICAL 로그가 사유와 해제 방법과 함께 찍힙니다.
+
 ```bash
-# .env 파일 확인
-cat .env
-
-# 올바른 권한 설정
-chmod 600 .env
+grep "중단 중" logs/bot.log | tail -1
 ```
 
-#### 문제 3: 거래 로직 오류
-**문제**: 매수/매도 조건이 충족되지 않습니다
+**자동으로 해제되지 않습니다.** 로그로 원인을 확인한 뒤 사람이 직접 해제해야 합니다.
 
-**해결책**:
+재개할 때 알아둘 점이 둘 있습니다.
+
+- 응답 불명(UNKNOWN) 주문 때문에 걸린 중단은, 그 주문이 체결 조회로 확정되지 않은 채 남아 있으면 재개해도 다음 사이클에 다시 걸립니다. 재개하기 전에 브로커에서 그 주문을 직접 확인하세요.
+- 연속 사이클 오류 횟수는 봇 프로세스의 메모리에만 있습니다. 봇이 켜진 채 재개하면 다음 실패 한 번에 바로 다시 걸릴 수 있고, 성공한 사이클이 한 번 있으면 0으로 돌아갑니다.
+
 ```bash
-# 설정 확인
-python3 -c "import config; print('Configuration:', config.__dict__)"
-
-# 거래 상태 확인
-python3 -c "from state import bot_state; print('오늘 매수 여부:', bot_state.bought_today)"
+.venv/bin/python -m risk status                           # 게이트, 중단 종류·사유·시작 시각, HALT 파일, 최근 이력
+.venv/bin/python -m risk resume --reason "확인한 내용"      # 사유 필수. 이력(halt_events)에 남는다
 ```
 
-#### 문제 4: 메모리 문제
-**문제**: 시스템이 메모리를 부족해합니다
+- 사유가 비어 있으면 거부하고 상태를 바꾸지 않습니다.
+- HALT 파일이 있으면 거부합니다. 이 명령은 파일을 지우지 않으니 직접 삭제한 뒤 다시 실행하세요.
+- 중단 상태가 아니면 아무것도 하지 않고 이력도 남기지 않습니다.
+- STATE 중단은 해제하기 전에 DB 포지션을 확인하고 브로커 잔고와 맞추세요.
 
-**해결책**:
 ```bash
-# 실행 중인 봇 프로세스의 메모리 사용량 확인 (psutil 미설치 환경)
-ps aux | grep "python main.py"
+.venv/bin/python -c "import db; c=db.open_db(); print(db.list_positions(c), db.list_positions(c, status='EXTERNAL')); c.close()"
 ```
 
-프로세스 자체는 사이클마다 종료되지 않으므로, 메모리가 계속 증가하면 봇을 재시작하세요.
+주문 상태가 `UNKNOWN`(타임아웃 등)으로 남아 있으면 그 종목은 조회로 확정될 때까지
+신규 주문이 막힙니다. `ORDER_TIMEOUT_MINUTES`를 넘긴 미확정 주문은 봇이 취소를 시도하고,
+취소까지 실패하면 `[reconcile] 주문 #.. 이 ...상태로 ...분을 넘겼습니다` ERROR 로그가 남습니다.
 
-### 개발 명령어
 ```bash
-# Syntax check
-python3 -m py_compile *.py
-
-# Import test
-python3 -c "import sys; modules = ['config', 'state', 'kis_overseas', 'ai_analyzer', 'trader', 'main']; [__import__(m) for m in modules]; print('All imports successful')"
-
-# Configuration test
-python3 -c "
-import os
-from dotenv import load_dotenv
-load_dotenv()
-print('Environment loaded successfully')
-print(f'Mock trading: {os.getenv(\"IS_MOCK_TRADING\")}')
-print(f'API Key configured: {bool(os.getenv(\"GEMINI_API_KEY\"))}')
-"
+.venv/bin/python -c "import db; c=db.open_db(); [print(o['id'], o['symbol'], o['side'], o['status'], o['created_at']) for o in db.list_open_orders(c)]; c.close()"
 ```
 
-## 모범 사례
+### 로그 확인
 
-### 1. 코드 품질
-- **문서화**: 모든 메서드에 대한 포괄적인 docstring
-- **타입 힌트**: 코드 명확성을 위한 타입 어노테이션 사용
-- **오류 처리**: 모든 I/O 연산을 위한 try-catch 블록 구현
-- **로깅**: 디버깅을 위한 구조화된 로깅 사용
+```bash
+tail -f logs/bot.log                        # 실시간
+tail -20 logs/bot.log                       # 최근 20줄
+grep "ERROR" logs/bot.log | tail -10        # 최근 오류
+grep "미충족" logs/bot.log | tail -20        # 매수/매도 조건 미충족 사유
+```
 
-### 2. 성능 최적화
-- **효율적인 스케줄링**: 적절한 sleep 간격 사용
-- **메모리 관리**: 정기적인 가비지 컬렉션
-- **API 요청 제한**: API 호출 간 내장 지연
-- **연결 재사용**: HTTP 연결 재사용
+### 구문·임포트 확인
 
-### 3. 보안 관행
-- **환경 변수**: `.env` 파일에 API 키 저장
-- **파일 권한**: 적절한 파일 권한 설정
-- **입력 검증**: 모든 입력 검증
-- **오류 메시지**: 민감한 정보 노출 방지
+```bash
+.venv/bin/python -m py_compile *.py
+.venv/bin/python -c "import config, db, state, reconcile, risk, notifier, models, strategy, exit_rules, sizing, indicators, history, market_calendar, broker, kis_overseas, kis_domestic, ai_analyzer, trader, main; print('imports OK')"
+```
 
-## 참조
+## 모의 ↔ 실전 전환
 
-### 문서 소스
-- [KIS API 문서](https://apiportal.koreainvestment.com/apis)
+모드 판정은 **`IS_MOCK_TRADING` 하나로만** 합니다(대소문자 무시, 앞뒤 공백 무시).
+허용값은 `true`/`false`뿐이며, 그 외 값(오타·`0`·`yes` 등)이면 조용히 실전으로 넘어가지 않고 즉시 종료합니다.
+미설정이면 `true`(모의)입니다.
+
+| | 모의투자 | 실전투자 |
+|---|---|---|
+| `IS_MOCK_TRADING` | `true` | `false` |
+| `CONFIRM_LIVE` | 불필요 | **`YES_I_UNDERSTAND` 필수** (없으면 종료) |
+| KIS 도메인 | openapivts:29443 | openapi:9443 |
+| 토큰 캐시 | `token_cache_mock.json` | `token_cache_real.json` |
+| `IS_OVERSEAS_ENABLED` 기본값 | `true` | `false` |
+| 주문 가능 시간 | 국내·해외 모두 정규장 내 안전 마진 구간 (T05, 아래 참고) | 동일 |
+| 매도 TR_ID (해외) | `VTTS0308U` | `TTTS0308U` |
+| 매수 TR_ID (해외) | `VTTT1002U` | `TTTT1002U` |
+| 매수 TR_ID (국내) | `VTTC0012U` | `TTTC0012U` |
+| 매도 TR_ID (국내) | `VTTC0011U` | `TTTC0011U` |
+| 체결조회 TR_ID (국내) | `VTTC0081R` | `TTTC0081R` |
+| 정정취소 TR_ID (국내) | `VTTC0013U` | `TTTC0013U` |
+
+국내 TR_ID는 T04b(`docs/kis_api_fields.md` §1~§3)에서 신TR로 교체했습니다. 모의 서버가 국내 지정가 매수·매도(`VTTC0012U`·`VTTC0011U`) 주문을 받아 체결하는 것은 2026-11-23 수동 주문 도구로 1주씩 확인했습니다(`docs/manual_checks.md` 5절). 시장가(`01`) 매도 1주도 2026-11-25 에 같은 도구로 확인했습니다(체결 평균가가 응답에 있었고, 앱 화면은 확인하지 않았습니다. 1건이라 일반화하지 않습니다). 주문 취소는 확인하지 못했습니다.
+구TR(`VTTC0802U`/`TTTC0802U`, `VTTC0801U`/`TTTC0801U`, `VTTC0803U`/`TTTC0803U`)은
+공식 문서가 "사전 고지 없이 막힐 수 있음"이라고 명시해 사용하지 않습니다.
+해외 TR_ID는 `docs/kis_api_fields.md`에 해외 주문 API가 없어 **확인 필요**(`# VERIFY`)입니다.
+
+### 주문 가능 시간 (T05)
+
+`market_calendar.py`가 `exchange_calendars`의 `XKRX`/`XNYS` 캘린더로 판정합니다.
+**휴장일 표를 직접 만들지 않습니다** — 설·추석 연휴, 크리스마스, 미국 반일장,
+서머타임이 라이브러리에서 나옵니다.
+
+주문 구간은 정규장보다 좁습니다. 개장 직후 시가는 안정되지 않고, 마감 직전 지정가는
+체결되지 못한 채 미체결로 남기 때문입니다.
+
+| 설정 | 기본값 | 뜻 |
+|---|---|---|
+| `SKIP_OPEN_MINUTES` | 10 | 개장 후 이 시간 동안 주문하지 않음 |
+| `SKIP_CLOSE_MINUTES` | 10 | 마감 전 이 시간부터 주문하지 않음 (반일장은 그날 실제 마감 기준) |
+| `EXTRA_HOLIDAYS` | `{}` | 라이브러리가 모르는 임시 휴장일. `{"KRX": ["2026-06-03"]}` 형식 |
+
+주문 구간이 아니면 **AI 분석·시세 조회를 포함해 어떤 API도 호출하지 않고** 건너뜁니다.
+브로커 ↔ DB 대조(`reconcile`)는 장 외에도 계속 실행됩니다 — 불일치는 장 외에 발견해야
+개장 전에 고칠 수 있고, DB 쓰기를 멈추면 장 외에 쌓인 미체결 주문이 개장까지 방치됩니다.
+
+`TRADING_MODE`는 모드 판정에 쓰이지 않습니다. `IS_MOCK_TRADING`에서 유도한 표시용 값이며,
+환경변수로 다른 값을 넣으면 조용히 무시하지 않고 **즉시 종료**합니다(모드 판정이 두 곳으로 갈라지는 것을 막기 위함).
+
+**경고**
+- 실전 전환은 **현재 금지**입니다. 매도 체결 실적 0건, 매매 판단 로직에 대한 자동 테스트 없음 상태입니다.
+- 전환 시 해외·국내 TR_ID 분기가 자동으로 바뀌지만, 이 분기가 실전 계좌에서 검증된 적은 없습니다 (`# VERIFY`).
+
+## 문서 지도
+
+| 문서 | 내용 |
+|---|---|
+| [README.md](README.md) | 이 문서. 설치·설정·실행의 단일 진입점 |
+| [AGENTS.md](AGENTS.md) | 코드 작업 시 지켜야 할 규칙, 모듈 구조, 알려진 제한 (에이전트 지침의 정본. `CLAUDE.md` 는 이를 불러오는 한 줄 파일) |
+| [docs/CHANGES.md](docs/CHANGES.md) | 작업 이력 (append-only) |
+| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | 개발 환경, 브랜치/커밋 규칙, 수동 검증 절차 |
+| [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | 문제 해결 |
+| [docs/manual_checks.md](docs/manual_checks.md) | 모의 서버에서 사람이 직접 확인하는 절차(신 TR_ID·지정가 등) |
+| [docs/kis_api_fields.md](docs/kis_api_fields.md) | KIS API 필드·TR_ID 사실 모음(포털 표 기준. 여기 없는 API는 추측 금지) |
+| [docs/modules.md](docs/modules.md) | 모듈 구조 (AGENTS.md에서 분리) |
+| [docs/strategy.md](docs/strategy.md) | 전략 기본값과 구현 상태 (AGENTS.md에서 분리) |
+| [docs/archive/](docs/archive/) | 이전 문서 보관 (내용이 낡음. 참고용으로만) |
+
+코드 구조는 [AGENTS.md](AGENTS.md)의 "모듈 구조" 절을 참고하세요.
+
+## 참고 링크
+
+- [KIS API 포털](https://apiportal.koreainvestment.com/apis)
+- [KIS 공식 샘플 (open-trading-api)](https://github.com/koreainvestment/open-trading-api)
 - [Gemini API 문서](https://ai.google.dev/api)
-- [Python Schedule 문서](https://pypi.org/project/schedule/)
-- [Python Dotenv 문서](https://pypi.org/project/python-dotenv/)
-
-### 개발 도구
-- **IDE**: VS Code with Python 확장
-- **린터**: flake8, black, isort
-- **타입 검사기**: mypy
-- **테스트**: pytest
-- **버전 제어**: git
-
-## 결론
-
-나스닥 스노볼 자동 거래 봇은 나스닥 주식을 위한 포괄적이고 프로덕션급 자동 거래 시스템을 제공합니다. 이 시스템은 다음과 같은 기능을 결합합니다:
-
-1. **AI 시장 분석**: Gemini 기반 감정 분석
-2. **자동 거래**: 체계적인 매수/매도 로직
-3. **위험 관리**: 다층적 보호
-4. **오류 복구**: 모든 장애 모드의 원활한 처리
-5. **모듈식 아키텍처**: 실행 경로 기준 7개 모듈 + 확장용 3개 모듈
-6. **프로덕션 기능**: 완전한 설정 관리 및 로깅
-
-이 시스템은 향후 향상 및 기능 추가를 위한 명확한 경로를 포함합니다. 처음 도입할 때는 `IS_MOCK_TRADING=True`로 모의투자에서 검증한 뒤 실전으로 전환하세요.
-
-**참고**: 자동 매매는 손실 위험을 수반합니다. 시장 상황에 따라 성능을 지속적으로 모니터링하고 매개변수를 조정하세요.
 
 ---
 
-*마지막 업데이트: 2026-10-13*
-*버전: 1.1.0*
-*작성자: Claude Code 구현*
+최초 작성 2026-10-13, 최종 갱신 2026-10-28 (T09a: 중단·재개 절차, 주문 함수 서술)
