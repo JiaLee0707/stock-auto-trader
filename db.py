@@ -422,6 +422,9 @@ def config_hash() -> str:
         "capital_cap_krw": config.CAPITAL_CAP_KRW,
         "ai_score_floor": config.AI_SCORE_FLOOR,
         "ai_filter_enabled": config.AI_FILTER_ENABLED,
+        # T10b: 추세 필터 설정이 지문에서 빠져 있었다 — 켠 채 낸 주문과 끈 채 낸 주문이 같은 지문을 가졌다.
+        "entry_trend_filter_enabled": config.ENTRY_TREND_FILTER_ENABLED,
+        "entry_trend_sma_period": config.ENTRY_TREND_SMA_PERIOD,
         "is_mock": config.IS_MOCK,
     }
     blob = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
