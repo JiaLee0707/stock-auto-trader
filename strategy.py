@@ -90,6 +90,11 @@ def params_from_config() -> dict:
         # 운영 경로는 이 함수가 항상 채운다(시험이 고정한다).
         "event_filter_enabled": config.EVENT_FILTER_ENABLED,
         "no_entry_dates": config.NO_ENTRY_DATES,
+        # 진입 — VIX 필터 (T10b: 기본 꺼짐). 선택 키. 설정 문자열은 해석한 값으로 넘기고, 해석하지 못하면 None 이다(켜져 있으면 `decide()` 가 차단).
+        # 관측 한 건(`vix_observation`)은 사이클이 받아 params 에 실으므로 여기서 채우지 않는다.
+        "vix_filter_enabled": config.VIX_FILTER_ENABLED,
+        "vix_entry_max": entry_filters.parse_positive_float(config.VIX_ENTRY_MAX),
+        "vix_max_age_days": entry_filters.parse_positive_int(config.VIX_MAX_AGE_DAYS),
         # 청산 (T06)
         "exit": exit_rules.params_from_config(),
         # 수량 (T07)
@@ -329,6 +334,7 @@ def decide(snapshot: "models.MarketSnapshot",
             `counters is None`이면 `HOLD_EXPOSURE_UNAVAILABLE` 반환 (매수만 보류).
         3. 진입 조건 — 지표(RSI·볼린저) → 추세 필터.
         3b. 이벤트 차단일 필터(T10b, 선택·기본 꺼짐) — 신호가 있어도 오늘(KST)이 차단일이면 HOLD(EVENT_FILTER). AI 점수 필터보다 먼저다.
+        3c. VIX 필터(T10b, 선택·기본 꺼짐) — 관측이 없거나 오래됐거나 상한을 넘으면 HOLD(VIX_UNAVAILABLE·VIX_FILTER). 이벤트 필터 다음, AI 점수 필터보다 먼저다.
         4. AI 점수 필터.
         5. 수량 — `sizing.compute_qty`. **0주면 주문하지 않는다**(강제 1주 매수 금지).
 
@@ -457,6 +463,21 @@ def decide(snapshot: "models.MarketSnapshot",
     if params.get("event_filter_enabled"):
         block = entry_filters.event_block(
             True, params.get("no_entry_dates"), entry_filters.kst_date(snapshot.now))
+        if block is not None:
+            decision = models.Decision(
+                models.HOLD, reason=block.reason,
+                meta=meta | {"detail": block.detail},
+            )
+            logger.info(f"[판단] {snapshot.symbol} {decision.log_line()}")
+            return decision
+
+    # ── 4c. VIX 필터 (T10b, 선택 · 기본 꺼짐) ─────────────
+    # 켜져 있으면 사이클이 받아 둔 VIX 관측(`vix_observation`)과 설정으로 판단한다. 관측이 없거나 오래됐거나 미래이거나
+    # 설정을 해석하지 못했으면 차단한다(모르면 사지 않는다). 이벤트 필터 다음, AI 필터 앞이다. 청산은 위에서 이미 판단했다.
+    if params.get("vix_filter_enabled"):
+        block = entry_filters.vix_block(
+            True, params.get("vix_observation"), entry_filters.kst_date(snapshot.now),
+            params.get("vix_entry_max"), params.get("vix_max_age_days"))
         if block is not None:
             decision = models.Decision(
                 models.HOLD, reason=block.reason,

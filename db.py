@@ -400,6 +400,7 @@ def config_hash() -> str:
     # 해석하지 못한 항목은 원문(최대 30자)을 그대로 남겨 지문이 달라지게 한다(시작 검증이 이미 막는 상태다).
     from entry_filters import parse_date_list   # 지연 import: db 모듈의 import 시점 의존을 늘리지 않는다
     _dates, _invalid = parse_date_list(config.NO_ENTRY_DATES)
+    from entry_filters import parse_positive_float, parse_positive_int
     payload = {
         "rsi_period": config.RSI_PERIOD,
         "rsi_oversold": config.RSI_OVERSOLD,
@@ -431,6 +432,9 @@ def config_hash() -> str:
         "entry_trend_sma_period": config.ENTRY_TREND_SMA_PERIOD,
         "event_filter_enabled": config.EVENT_FILTER_ENABLED,
         "no_entry_dates": [d.isoformat() for d in _dates] + sorted(_invalid),
+        "vix_filter_enabled": config.VIX_FILTER_ENABLED,
+        "vix_entry_max": parse_positive_float(config.VIX_ENTRY_MAX),
+        "vix_max_age_days": parse_positive_int(config.VIX_MAX_AGE_DAYS),
         "is_mock": config.IS_MOCK,
     }
     blob = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)

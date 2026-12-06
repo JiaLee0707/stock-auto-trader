@@ -77,6 +77,35 @@ def parse_date_list(items):
     return sorted(dates), invalid
 
 
+_DECIMAL = re.compile(r"[0-9]+(\.[0-9]+)?")
+_INTEGER = re.compile(r"[0-9]{1,6}")
+
+
+def parse_positive_float(raw):
+    """
+    환경변수 문자열 → 유한한 양의 float. 비었거나 형식이 틀리면 None 이다.
+    허용 형식은 ASCII 숫자와 소수점뿐이다(`25`, `25.5`) — 부호·지수·전각 숫자·`nan`·`inf` 는 받지 않는다. 0 은 받지 않는다.
+    """
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if _DECIMAL.fullmatch(text) is None:
+        return None
+    value = float(text)
+    return value if math.isfinite(value) and value > 0 else None
+
+
+def parse_positive_int(raw):
+    """환경변수 문자열 → 1 이상의 정수(ASCII 숫자만, 최대 6자리). 비었거나 형식이 틀리면 None 이다."""
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if _INTEGER.fullmatch(text) is None:
+        return None
+    value = int(text)
+    return value if value >= 1 else None
+
+
 def _is_real(x):
     return isinstance(x, (int, float)) and not isinstance(x, bool)
 
