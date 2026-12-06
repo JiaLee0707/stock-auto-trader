@@ -123,6 +123,11 @@ Python 버전: `.python-version` = `3.12.15`
 | `AI_FILTER_ENABLED` | `false` | AI 점수 필터 사용 여부. `false`(기본, T10a)면 점수를 매수 판단에 쓰지 않고 `ai_scores` 에 기록만 한다. `true`면 점수 < `AI_SCORE_FLOOR` 이거나 점수를 못 받았을 때(분석 실패) 신규 매수를 보류한다 |
 | `ENTRY_TREND_FILTER_ENABLED` | `false` | 진입 추세 필터(종가 > SMA) 사용 여부 (T08). 켜져 있는데 SMA를 계산할 수 없으면 **매수 보류** |
 | `ENTRY_TREND_SMA_PERIOD` | `200` | 추세 필터의 SMA 기간 (T08) |
+| `EVENT_FILTER_ENABLED` | `false` | 이벤트 차단일 필터 사용 여부 (T10b). `true` 면 `NO_ENTRY_DATES` 에 적은 날(KST 달력일)에는 **신규 매수를 하지 않는다**(청산은 계속). 신호가 있을 때만 걸려 `NO_SIGNAL` 로그를 가리지 않는다. 켰는데 `NO_ENTRY_DATES` 가 비었거나 형식이 틀리면 시작 거부 |
+| `NO_ENTRY_DATES` | (빈 값) | 이벤트 차단일 목록. 쉼표로 구분한 `YYYY-MM-DD`(형식 예시 `2026-01-02,2026-01-05`)만 받는다. 어떤 날을 막을지는 사람이 정한다 — 이 저장소에는 이벤트 일정 출처가 없다 (T10b) |
+| `VIX_FILTER_ENABLED` | `false` | VIX 필터 사용 여부 (T10b). `true` 면 FRED `VIXCLS` 의 최신 관측이 `VIX_ENTRY_MAX` 를 **넘으면**(같으면 통과) 신규 매수를 보류하고, 관측이 없거나 관측일이 `VIX_MAX_AGE_DAYS`(달력일)보다 오래됐거나 미래이거나 설정을 해석할 수 없어도 보류한다(청산은 계속). 조회는 사이클마다 한 번(제한시간 5초)이고 켠 경우에만 한다. 이벤트 필터 다음, AI 필터 앞에서 판단한다 |
+| `VIX_ENTRY_MAX` | (빈 값) | VIX 상한(0 보다 큰 숫자, 예: `12.5`). 기본값이 없다 — `VIX_FILTER_ENABLED=true` 인데 비었거나 형식이 틀리면 시작 거부. 값은 FRED 지연을 재 본 뒤에 정한다 (T10b) |
+| `VIX_MAX_AGE_DAYS` | (빈 값) | 관측일이 이 달력일 수보다 오래되면 매수 보류. 1 이상의 정수이고 기본값이 없다(켰는데 비었으면 시작 거부). FRED 값은 며칠 늦게 올라온다 — 2026-12-04 16:21 KST 에 마지막 관측일이 12-02 였다 (T10b) |
 | `MAX_BUYS_PER_DAY` | `2` | 종목당 하루 최대 매수 횟수. **`0`이면 신규 매수 전면 차단** |
 | `MIN_BUY_INTERVAL_HOURS` | `2.0` | 직전 매수 후 최소 대기(시간), 2회차부터 |
 | `ORDER_TYPE` | `limit` | **매수** 주문 유형 기본값. 청산은 사유별 `EXIT_ORDER_TYPE_*` 가 우선 (T04/T06) |
