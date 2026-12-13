@@ -55,6 +55,7 @@ import reconcile
 import risk
 import sizing
 import strategy
+import vix_feed
 from state import bot_state, get_bot_state
 from errfmt import exc_summary
 
@@ -1022,7 +1023,7 @@ def _run_cycle(prefix: str, ticker: str, balance: dict, current_price: float,
                submit_buy=None, submit_sell=None, status_fn=None, cancel_fn=None,
                refresh_balance=None, refresh_peak=None, now: datetime | None = None,
                sizing_fn=None, fx_rate: float = 1.0, params: dict | None = None,
-               broker=None, loss_guard=None, bars_guard=None):
+               broker=None, loss_guard=None, bars_guard=None, vix_source=None):
     """
     해외·국내 공통 매매 사이클 — **얇은 오케스트레이터** (T08).
 
@@ -1056,6 +1057,7 @@ def _run_cycle(prefix: str, ticker: str, balance: dict, current_price: float,
         broker: `broker.Broker` 어댑터. 현재는 로그·검증용으로만 받는다 —
                 실제 호출은 기존 `kis_*` 함수가 그대로 한다(요청 지침: 별칭 정리는 범위 밖).
         loss_guard: (now) -> risk.LimitOutcome. 손실 한도를 평가하고 한도에 닿으면 RISK 중단을 건다 (T09b-2b-2).
+        vix_source: (now) -> entry_filters.VixObservation. VIX 필터를 켰을 때만 넘어온다. 실패(예외)는 관측 없음으로 보고 신규 매수만 보류한다 (T10b-4c).
                 `_resolve_open_orders` 뒤·판단 앞에서 한 번 부른다. 예외가 나면 이번 사이클 신규 매수만
                 보류하고 청산은 계속한다. None 이면 평가하지 않는다(해외 사이클·예전 경로).
 
@@ -1197,12 +1199,26 @@ def _run_cycle(prefix: str, ticker: str, balance: dict, current_price: float,
     if entries_blocked_reason is None and loss_guard_failed:
         entries_blocked_reason = LOSS_GUARD_UNAVAILABLE_REASON
 
+    # ── VIX 관측 (T10b-4c) ────────────────────────────────
+    # VIX 필터를 켰을 때만 `vix_source` 가 넘어온다(`run_domestic_cycle`). 이미 매수가 막혀 있으면(킬스위치·손실 한도) 조회하지 않는다.
+    # 조회에 실패하면 관측 없음(`None`)으로 넘긴다 — `decide()` 가 신규 매수만 보류하고 청산은 그대로 나간다. 재시도하지 않는다
+    # (다음 사이클이 재시도다). 예외 본문은 로그에 남기지 않는다(`exc_summary`).
+    vix_params = {}
+    if vix_source is not None and entries_blocked_reason is None:
+        vix_observation = None
+        try:
+            vix_observation = vix_source(now)
+        except Exception as e:
+            logger.error(f"⛔ [{prefix}] VIX 조회 실패 — 이번 사이클 신규 매수만 보류합니다(청산은 계속): {exc_summary(e)}")
+        vix_params = {"vix_observation": vix_observation}
+
     cycle_params = strategy.merge_params({
         **(params or {}),
         "market": market,
         "fx_rate": fx_rate,
         "exit_price": exit_price,
         "entries_blocked_reason": entries_blocked_reason,
+        **vix_params,
         # 조회 실패(`False`)와 캐시 없음(빈 DataFrame)을 `strategy` 가 구분할 수 있게 알린다.
         "bars_received": bars_received,
         "bars_unavailable_detail": (
@@ -1566,6 +1582,21 @@ def run_overseas_cycle(ai_score: int):
     )
 
 
+def _make_vix_source():
+    """
+    VIX 관측 조회 함수 `(now) -> entry_filters.VixObservation` 을 만든다 (T10b-4c). **VIX 필터를 켰을 때만** 만든다 —
+    꺼져 있으면 `None` 이라 `_run_cycle` 은 조회 자체를 하지 않는다. 설정은 호출 시점에 읽는다. 조회·해석 실패는 예외로 그대로 올린다
+    (호출부 `_run_cycle` 이 그 사이클의 신규 매수만 보류하고 청산은 계속한다). 국내 사이클만 넘긴다(해외는 꺼져 있다).
+    """
+    if not config.VIX_FILTER_ENABLED:
+        return None
+
+    def source(now):
+        return vix_feed.fetch_latest_vix()
+
+    return source
+
+
 def _make_loss_guard(conn, *, ticker: str, market: str, current_price: float):
     """
     `_run_cycle` 에 넘길 손실 한도 평가 콜러블을 만든다 (T09b-2b-2). `guard(now)` 는 `risk.LimitOutcome` 을 돌려준다.
@@ -1675,4 +1706,6 @@ def run_domestic_cycle(ai_score: int):
         # 손실 한도 평가 (T09b-2b-2). 해외 사이클은 넘기지 않는다 — 해외는 꺼져 있고 원화로 평가할 수 없다.
         loss_guard=_make_loss_guard(conn, ticker=ticker, market=MARKET_DOMESTIC, current_price=current_price),
         bars_guard=_make_bars_guard(market_calendar.MARKET_KRX),
+        # VIX 필터 (T10b-4c). 켜져 있을 때만 조회 함수를 넘긴다(꺼져 있으면 None 이라 조회하지 않는다). 해외 사이클은 넘기지 않는다.
+        vix_source=_make_vix_source(),
     )

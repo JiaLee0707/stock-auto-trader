@@ -135,7 +135,9 @@ def enforce_trading_mode() -> None:
 def risk_config_error(*, capital_cap_krw, max_drawdown_pct, daily_loss_limit_pct,
                       halt_action, overseas_enabled,
                       max_consecutive_errors=None, unknown_timeout_minutes=None,
-                      bars_max_lag_sessions=None) -> str | None:
+                      bars_max_lag_sessions=None,
+                      event_filter_enabled=None, no_entry_dates=None,
+                      vix_filter_enabled=None, vix_entry_max=None, vix_max_age_days=None) -> str | None:
     """
     손실 한도 설정이 안전하게 쓸 수 있는 값인지 확인한다 (T09b). 문제가 있으면 사유 문자열, 없으면 None.
     순수 함수 — 설정 모듈의 전역값을 읽지 않는다(테스트가 값을 직접 넘긴다).
@@ -168,6 +170,26 @@ def risk_config_error(*, capital_cap_krw, max_drawdown_pct, daily_loss_limit_pct
             and 0 <= bars_max_lag_sessions <= 5):
         return (f"BARS_MAX_LAG_SESSIONS={bars_max_lag_sessions!r} 가 올바르지 않습니다. "
                 "0 이상 5 이하의 정수여야 합니다(거래일 수, 끌 수 없습니다).")
+    if event_filter_enabled:
+        # 지연 import: 설정 모듈이 import 시점에 판정 모듈(entry_filters → models)에 의존하지 않게 한다.
+        from entry_filters import parse_date_list
+        dates, invalid = parse_date_list(no_entry_dates)
+        if invalid:
+            shown = ", ".join(repr(item) for item in invalid[:3])
+            return (f"NO_ENTRY_DATES 에 해석할 수 없는 항목이 있습니다: {shown}. "
+                    "쉼표로 구분한 YYYY-MM-DD 형식(예: 2026-01-02)으로 쓰세요.")
+        if not dates:
+            return ("EVENT_FILTER_ENABLED=true 인데 NO_ENTRY_DATES 가 비어 있습니다. "
+                    "막을 날짜(YYYY-MM-DD, 쉼표 구분)를 적거나 필터를 끄세요.")
+    if vix_filter_enabled:
+        # 지연 import: 위 이벤트 필터 검사와 같은 이유다.
+        from entry_filters import parse_positive_float, parse_positive_int
+        if parse_positive_float(vix_entry_max) is None:
+            return ("VIX_FILTER_ENABLED=true 인데 VIX_ENTRY_MAX 가 비었거나 올바르지 않습니다. "
+                    "0 보다 큰 숫자(예: 12.5)로 적거나 필터를 끄세요.")
+        if parse_positive_int(vix_max_age_days) is None:
+            return ("VIX_FILTER_ENABLED=true 인데 VIX_MAX_AGE_DAYS 가 비었거나 올바르지 않습니다. "
+                    "1 이상의 정수(달력일 수)로 적거나 필터를 끄세요.")
     return None
 
 
@@ -180,6 +202,11 @@ def enforce_risk_config() -> None:
         max_consecutive_errors=MAX_CONSECUTIVE_ERRORS,
         unknown_timeout_minutes=UNKNOWN_TIMEOUT_MINUTES,
         bars_max_lag_sessions=BARS_MAX_LAG_SESSIONS,
+        event_filter_enabled=EVENT_FILTER_ENABLED,
+        no_entry_dates=NO_ENTRY_DATES,
+        vix_filter_enabled=VIX_FILTER_ENABLED,
+        vix_entry_max=VIX_ENTRY_MAX,
+        vix_max_age_days=VIX_MAX_AGE_DAYS,
     )
     if error:
         logging.getLogger("bot").critical(f"🚨 설정 오류 — 시작을 거부합니다: {error}")
@@ -321,6 +348,23 @@ ENTRY_TREND_SMA_PERIOD = int(os.getenv("ENTRY_TREND_SMA_PERIOD", "200"))
 # `true` 로 켜면 점수 < AI_SCORE_FLOOR 이거나 점수를 못 받았을 때(분석 실패) `decide()` 가
 # 신규 매수를 보류한다(청산은 계속).
 AI_FILTER_ENABLED = os.getenv("AI_FILTER_ENABLED", "false").strip().lower() == "true"
+
+# ── 이벤트 차단일 필터 (T10b, 기본 꺼짐) ──────────────
+# 켜면 `NO_ENTRY_DATES` 에 적은 날(KST 달력일)에는 신규 매수를 하지 않는다. 청산은 계속된다.
+# 형식은 쉼표로 구분한 `YYYY-MM-DD` 이다(형식 예시: NO_ENTRY_DATES=2026-01-02,2026-01-05).
+# 켰는데 목록이 비었거나 해석할 수 없는 항목이 있으면 시작을 거부한다(`risk_config_error`).
+# VERIFY: 어떤 날을 막을지는 사람이 정한다. 이 저장소에는 이벤트 일정 출처가 없고 날짜를 추측해 채우지 않는다.
+EVENT_FILTER_ENABLED = os.getenv("EVENT_FILTER_ENABLED", "false").strip().lower() == "true"
+NO_ENTRY_DATES = os.getenv("NO_ENTRY_DATES", "").strip()
+
+# ── VIX 필터 (T10b, 기본 꺼짐) ────────────────────────
+# 켜면 VIX 가 `VIX_ENTRY_MAX` 를 **넘을 때**(같으면 통과) 신규 매수를 하지 않고, 값이 없거나 관측일이 `VIX_MAX_AGE_DAYS`(달력일)보다
+# 오래됐거나 미래이면 매수를 보류한다(모르면 사지 않는다). 청산은 계속된다. 값은 FRED `VIXCLS` 에서 받는다(`vix_feed.py`).
+# 두 값에는 기본값이 없다 — 켰는데 비었거나 형식이 틀리면 시작을 거부한다(`risk_config_error`). 문자열로 읽어 시작 검증이 해석한다.
+# VERIFY: FRED 값은 며칠 늦게 올라온다(2026-12-04 16:21 KST 에 마지막 관측일이 12-02). 임계값과 허용 나이는 측정한 뒤 사람이 정한다.
+VIX_FILTER_ENABLED = os.getenv("VIX_FILTER_ENABLED", "false").strip().lower() == "true"
+VIX_ENTRY_MAX = os.getenv("VIX_ENTRY_MAX", "").strip()
+VIX_MAX_AGE_DAYS = os.getenv("VIX_MAX_AGE_DAYS", "").strip()
 
 # ── 포지션 사이징 (T07: 위험 기준) ───────────────────────
 # "총자산 × 비중" 방식은 1주 가격과 무관하게 예산이 정해져, 20만원에서

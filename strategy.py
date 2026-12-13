@@ -49,6 +49,7 @@ import logging
 from datetime import datetime
 
 import config
+import entry_filters
 import exit_rules
 import indicators
 import models
@@ -85,6 +86,15 @@ def params_from_config() -> dict:
         # 진입 — AI 점수 필터 (T10a: 기본 꺼짐. 켜면 점수 미달·점수 없음에서 신규 매수를 보류)
         "ai_filter_enabled": config.AI_FILTER_ENABLED,
         "ai_score_floor": config.AI_SCORE_FLOOR,
+        # 진입 — 이벤트 차단일 필터 (T10b: 기본 꺼짐). 선택 키라 `_REQUIRED_PARAMS` 에는 넣지 않는다 — 키가 없으면 꺼진 것으로 본다.
+        # 운영 경로는 이 함수가 항상 채운다(시험이 고정한다).
+        "event_filter_enabled": config.EVENT_FILTER_ENABLED,
+        "no_entry_dates": config.NO_ENTRY_DATES,
+        # 진입 — VIX 필터 (T10b: 기본 꺼짐). 선택 키. 설정 문자열은 해석한 값으로 넘기고, 해석하지 못하면 None 이다(켜져 있으면 `decide()` 가 차단).
+        # 관측 한 건(`vix_observation`)은 사이클이 받아 params 에 실으므로 여기서 채우지 않는다.
+        "vix_filter_enabled": config.VIX_FILTER_ENABLED,
+        "vix_entry_max": entry_filters.parse_positive_float(config.VIX_ENTRY_MAX),
+        "vix_max_age_days": entry_filters.parse_positive_int(config.VIX_MAX_AGE_DAYS),
         # 청산 (T06)
         "exit": exit_rules.params_from_config(),
         # 수량 (T07)
@@ -323,6 +333,8 @@ def decide(snapshot: "models.MarketSnapshot",
         2. 진입 제한 — 당일 한도 → 매수 간격 → 보유 종목 상한.
             `counters is None`이면 `HOLD_EXPOSURE_UNAVAILABLE` 반환 (매수만 보류).
         3. 진입 조건 — 지표(RSI·볼린저) → 추세 필터.
+        3b. 이벤트 차단일 필터(T10b, 선택·기본 꺼짐) — 신호가 있어도 오늘(KST)이 차단일이면 HOLD(EVENT_FILTER). AI 점수 필터보다 먼저다.
+        3c. VIX 필터(T10b, 선택·기본 꺼짐) — 관측이 없거나 오래됐거나 상한을 넘으면 HOLD(VIX_UNAVAILABLE·VIX_FILTER). 이벤트 필터 다음, AI 점수 필터보다 먼저다.
         4. AI 점수 필터.
         5. 수량 — `sizing.compute_qty`. **0주면 주문하지 않는다**(강제 1주 매수 금지).
 
@@ -443,6 +455,36 @@ def decide(snapshot: "models.MarketSnapshot",
                                    meta=meta | {"detail": entry_reason})
         logger.info(f"[판단] {snapshot.symbol} {decision.log_line()}")
         return decision
+
+    # ── 4b. 이벤트 차단일 필터 (T10b, 선택 · 기본 꺼짐) ───
+    # 신호가 있는 날 오늘(KST)이 차단일이면 사지 않는다. 청산은 위에서 이미 판단했고, 킬스위치 사유가 더 앞이라 우선한다.
+    # 켜져 있는데 목록이 비었거나 형식이 틀리면 차단한다(모르면 사지 않는다). 시각이 naive 이면 `kst_date` 가 ValueError 로
+    # 막는다 — 조용히 KST 로 승격하지 않는다(`_now_for_interval` 과 같은 규약).
+    if params.get("event_filter_enabled"):
+        block = entry_filters.event_block(
+            True, params.get("no_entry_dates"), entry_filters.kst_date(snapshot.now))
+        if block is not None:
+            decision = models.Decision(
+                models.HOLD, reason=block.reason,
+                meta=meta | {"detail": block.detail},
+            )
+            logger.info(f"[판단] {snapshot.symbol} {decision.log_line()}")
+            return decision
+
+    # ── 4c. VIX 필터 (T10b, 선택 · 기본 꺼짐) ─────────────
+    # 켜져 있으면 사이클이 받아 둔 VIX 관측(`vix_observation`)과 설정으로 판단한다. 관측이 없거나 오래됐거나 미래이거나
+    # 설정을 해석하지 못했으면 차단한다(모르면 사지 않는다). 이벤트 필터 다음, AI 필터 앞이다. 청산은 위에서 이미 판단했다.
+    if params.get("vix_filter_enabled"):
+        block = entry_filters.vix_block(
+            True, params.get("vix_observation"), entry_filters.kst_date(snapshot.now),
+            params.get("vix_entry_max"), params.get("vix_max_age_days"))
+        if block is not None:
+            decision = models.Decision(
+                models.HOLD, reason=block.reason,
+                meta=meta | {"detail": block.detail},
+            )
+            logger.info(f"[판단] {snapshot.symbol} {decision.log_line()}")
+            return decision
 
     # ── 5. AI 점수 필터 (선택 입력) ───────────────────────
     if params.get("ai_filter_enabled"):

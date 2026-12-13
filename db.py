@@ -396,6 +396,11 @@ def config_hash() -> str:
     전략 수치의 지문. 주문 시점의 설정을 남겨 "어떤 설정으로 낸 주문인지" 추적한다.
     비밀값(키·계좌번호)은 포함하지 않는다 — 해시만 저장하고 원문은 저장하지 않는다.
     """
+    # T10b: 이벤트 차단일 목록은 해석해 정렬한 값으로 지문에 넣는다 — 공백·순서·중복 차이로 지문이 흔들리지 않는다.
+    # 해석하지 못한 항목은 원문(최대 30자)을 그대로 남겨 지문이 달라지게 한다(시작 검증이 이미 막는 상태다).
+    from entry_filters import parse_date_list   # 지연 import: db 모듈의 import 시점 의존을 늘리지 않는다
+    _dates, _invalid = parse_date_list(config.NO_ENTRY_DATES)
+    from entry_filters import parse_positive_float, parse_positive_int
     payload = {
         "rsi_period": config.RSI_PERIOD,
         "rsi_oversold": config.RSI_OVERSOLD,
@@ -422,6 +427,14 @@ def config_hash() -> str:
         "capital_cap_krw": config.CAPITAL_CAP_KRW,
         "ai_score_floor": config.AI_SCORE_FLOOR,
         "ai_filter_enabled": config.AI_FILTER_ENABLED,
+        # T10b: 추세 필터 설정이 지문에서 빠져 있었다 — 켠 채 낸 주문과 끈 채 낸 주문이 같은 지문을 가졌다.
+        "entry_trend_filter_enabled": config.ENTRY_TREND_FILTER_ENABLED,
+        "entry_trend_sma_period": config.ENTRY_TREND_SMA_PERIOD,
+        "event_filter_enabled": config.EVENT_FILTER_ENABLED,
+        "no_entry_dates": [d.isoformat() for d in _dates] + sorted(_invalid),
+        "vix_filter_enabled": config.VIX_FILTER_ENABLED,
+        "vix_entry_max": parse_positive_float(config.VIX_ENTRY_MAX),
+        "vix_max_age_days": parse_positive_int(config.VIX_MAX_AGE_DAYS),
         "is_mock": config.IS_MOCK,
     }
     blob = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)

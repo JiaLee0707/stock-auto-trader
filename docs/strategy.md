@@ -6,6 +6,8 @@
 | 항목 | 목표값 | 현재 코드 |
 |---|---|---|
 | 진입 필터 | 종가 > SMA(200) | **구현됨, 기본 꺼짐**: ENTRY_TREND_FILTER_ENABLED (T08). 켜면 확정 봉 200개가 필요 |
+| 이벤트 차단일 필터 | T11 이후 판단(근거 없음) | **구현됨, 기본 꺼짐**: EVENT_FILTER_ENABLED·NO_ENTRY_DATES (T10b). 신호가 있는 날 오늘(KST)이 차단일이면 신규 매수만 보류(청산 계속). 막을 날짜는 사람이 정한다 |
+| VIX 필터 | T11 이후 판단(근거 없음) | **구현됨, 기본 꺼짐**: VIX_FILTER_ENABLED·VIX_ENTRY_MAX·VIX_MAX_AGE_DAYS (T10b). VIX 가 상한을 넘거나 관측이 없거나 오래됐으면 신규 매수만 보류(청산 계속). 값에는 기본이 없고 FRED 지연을 잰 뒤 정한다 |
 | 진입 신호 | RSI(14) ≤ 35 AND 종가 ≤ BB 하단(20, 2σ) | RSI ≤ 30 (RSI_OVERSOLD) |
 | 청산 | +3% / -3% / 최대 7거래일 | **반영됨**: TAKE_PROFIT_PCT / STOP_LOSS_PCT / MAX_HOLD_TRADING_DAYS (T06) |
 | 동시 보유 | 최대 2종목 | **반영됨**: MAX_OPEN_POSITIONS=2 (T07) |
