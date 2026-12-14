@@ -648,6 +648,78 @@ def _resolve_open_orders(conn, *, market: str, ticker: str, status_fn, cancel_fn
         _settle_order(conn, order, status_fn, cancel_fn)
 
 
+def _order_day(order: dict) -> str | None:
+    """
+    주문 생성 시각(`created_at`)을 KST 날짜 문자열(YYYYMMDD)로 바꾼다 (T09f).
+
+    체결 조회는 조회일을 주지 않으면 **오늘**만 본다. 어제 낸 주문을 오늘 아침에 조회하면
+    주문번호를 찾지 못해 조회 실패가 되므로, 주문이 생긴 날로 조회해야 한다.
+    시각을 못 읽거나 시간대가 없으면 None 이다(조회 함수가 오늘로 본다) — 날짜를 짐작해서 만들지 않는다.
+    """
+    raw = order.get("created_at")
+    if not raw:
+        return None
+    try:
+        created = datetime.fromisoformat(raw)
+    except (TypeError, ValueError):
+        return None
+    if created.tzinfo is None:
+        return None
+    return created.astimezone(db.KST).strftime("%Y%m%d")
+
+
+def settle_open_orders_before_reconcile(conn, *, status_fn=None) -> int:
+    """
+    열린 국내 주문의 체결을 **브로커 대조(reconcile)보다 먼저** 확정한다 (T09f).
+
+    왜 필요한가: 대조는 `ORDER_TIMEOUT_MINUTES` 를 넘긴 미확정 주문을 유예하지 않는다(체결 조회가 안 되는 주문은 사람이
+    봐야 하므로). 그런데 이 봇은 1시간 주기라 직전 사이클에서 낸 주문은 다음 대조 때 **항상** 만료돼 있다. 체결 정산
+    (`_resolve_open_orders`)은 대조 뒤, 그것도 중단 게이트 뒤의 사이클 안에 있어서, 체결된 매수가 "브로커 3주 / DB 0주"로
+    설명되지 않은 채 STATE 중단을 걸었고(2026-12-14 10:45), 중단 중에는 정산이 돌지 않아 스스로 풀리지도 않았다.
+
+    하는 일: 열린 **국내** 주문마다 주문 생성일(KST)로 체결을 조회해 체결된 만큼만 포지션에 반영한다(`_settle_order`).
+    주문 구간·중단 상태와 무관하게 돈다 — 주문을 내지 않고 조회와 DB 기록만 하기 때문이다.
+
+    하지 않는 일
+      - 취소를 시도하지 않는다(`cancel_fn=None`). 오래 미체결인 주문은 `UNKNOWN` 과 CRITICAL 로그로 남고 그 종목의
+        신규 매수가 막힌다(기존과 같은 결과).
+      - 대조의 만료 규칙은 그대로다. 정산을 시도했는데도 확정하지 못한 주문만 만료로 남는다.
+      - 해외 주문은 건드리지 않는다(해외 체결 조회는 미구현).
+
+    실패 처리: 주문 하나가 실패하면 예외 타입만 로그에 남기고 다음 주문으로 간다. 조회가 실패하면 상태를 바꾸지 않으므로
+    대조가 불일치를 다시 잡는다(안전한 쪽으로 실패). `DatabaseUnavailable` 만 위로 올린다(호출부가 사이클을 건너뛴다).
+
+    `status_fn(order_no, *, ticker, order_date, org_no)`: 테스트용 주입. 기본은 `kis_domestic.get_order_status`.
+    반환: 체결 상태를 확인한 주문 수.
+    """
+    inquire = kd.get_order_status if status_fn is None else status_fn
+    try:
+        orders = db.list_open_orders(conn, market=MARKET_DOMESTIC)
+    except db.DatabaseUnavailable:
+        raise
+    except Exception as e:
+        logger.error(f"[정산] 열린 주문 목록을 읽지 못했습니다 — 정산 없이 대조로 넘어갑니다: {exc_summary(e)}")
+        return 0
+
+    confirmed = 0
+    for order in orders:
+        day = _order_day(order)
+
+        def status_for_order(order_no, *, ticker=None, org_no=None, _day=day):
+            return inquire(order_no, ticker=ticker, order_date=_day, org_no=org_no)
+
+        try:
+            st = _settle_order(conn, order, status_for_order, None)
+        except db.DatabaseUnavailable:
+            raise
+        except Exception as e:
+            logger.error(f"[정산] 주문 #{order.get('id')} 정산 실패 — 상태를 바꾸지 않고 다음 주문으로 넘어갑니다: {exc_summary(e)}")
+            continue
+        if st is not None:
+            confirmed += 1
+    return confirmed
+
+
 def run_trading_cycle(ai_score: int, overseas_open: bool = True, domestic_open: bool = True):
     """
     1회 매매 사이클 실행 (해외 + 국내).

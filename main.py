@@ -26,7 +26,7 @@ import risk
 import sizing
 from ai_analyzer import analyze_market_sentiment
 from state import get_bot_state
-from trader import run_trading_cycle
+from trader import run_trading_cycle, settle_open_orders_before_reconcile
 from errfmt import exc_summary
 
 # ── 로그 설정 ────────────────────────────────────────────
@@ -199,6 +199,8 @@ def job():
     # 대조 실패는 매매를 시작하지 않는 사유다 — 상태를 모르는 채 주문하면 위험하다.
     try:
         conn = get_bot_state().conn
+        # 체결 정산을 대조보다 먼저 한다 (T09f). 이유와 실패 처리는 trader.settle_open_orders_before_reconcile 의 docstring 에 있다.
+        settle_open_orders_before_reconcile(conn)
         reconcile.reconcile(conn)
     except db.DatabaseUnavailable as e:
         logger.critical(f"🚨 상태 DB 사용 불가 — 매매 사이클을 건너뜁니다: {e}")
