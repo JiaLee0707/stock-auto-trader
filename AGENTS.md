@@ -45,6 +45,7 @@
 - 매도는 `positions`에 status=OPEN 행이 있을 때만(`_may_sell_holding`), 매수는 EXTERNAL 보유 위에 쌓지 마세요(`_may_buy_into`). 모르면 팔지 마세요.
 - 판단은 `strategy.decide()`만 고치세요. `trader.py`에 판단 코드를 다시 넣으면 백테스트와 실전이 갈라집니다. 순수 함수(`decide`·`evaluate_exit`·`compute_qty`)는 I/O·시계·설정을 직접 읽지 말고 인자로 받으세요.
 - 새 주문 코드는 `orders`·`positions` 기록을 함께 만드세요(안 하면 첫 사이클에 reconcile이 중단합니다).
+- `main.job()` 은 열린 주문의 체결 정산(`settle_open_orders_before_reconcile`)을 대조(`reconcile.reconcile`)보다 **먼저** 부르세요. 사이클 주기(1시간)가 `ORDER_TIMEOUT_MINUTES`(30분)보다 길어 직전 사이클의 주문은 대조 때 항상 만료돼 있으므로, 순서를 바꾸면 체결된 주문마다 STATE 중단이 걸립니다(T09f, AST 시험이 순서를 고정합니다).
 - DB 스키마는 `db._MIGRATIONS` **끝에만** 추가하고 `SCHEMA_VERSION`을 올리세요. 기존 항목은 수정하지 마세요.
 - 알림·로그·DB 사유(`orders.raw_response`·중단 사유)에 예외 문구를 쓰지 마세요. `{e}`·`str(e)`·`repr(e)`·`exc_info=True`·`logger.exception(`·`traceback.*` 는 모두 금지입니다. `requests` 예외 메시지에는 요청 URL(쿼리의 계좌 구분 값·토큰이 들어갈 수 있음)이 들어 있습니다. `errfmt.exc_summary(e)`(예외 타입·HTTP 상태·프로젝트 안 위치·원인 타입만)를 쓰세요. `tests/test_exc_leak_scan.py` 가 루트 `*.py` 를 AST 로 검사하며 어기면 테스트가 실패합니다.
 - `tests/test_exc_leak_scan.py`의 `SAFE_HANDLER_TYPES`에 예외 타입을 추가하면 그 타입을 잡는 핸들러는 `{e}` 검사에서 빠집니다. 추가할 때는 메시지에 들어가는 것을 시험으로 고정하고 근거를 주석에 남기세요.
