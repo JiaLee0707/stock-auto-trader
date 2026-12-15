@@ -224,6 +224,8 @@ def job_env(conn, bot, notes, monkeypatch):
 
     monkeypatch.setattr(reconcile, "reconcile", fake_reconcile)
     monkeypatch.setattr(main, "run_trading_cycle", fake_cycle)
+    # 체결 정산(T09f)은 test_settle_before_reconcile.py 가 본다. 여기서는 job() 의 다른 동작만 본다.
+    monkeypatch.setattr(main, "settle_open_orders_before_reconcile", lambda c, **kwargs: 0)
     monkeypatch.setattr(main, "analyze_market_sentiment", lambda: {"score": 1, "reason": "테스트"})
     monkeypatch.setattr(main, "market_windows", lambda now=None: {
         market_calendar.MARKET_US: _win(False), market_calendar.MARKET_KRX: _win(env.orderable)})

@@ -171,6 +171,8 @@ def spy(monkeypatch):
                         _record("analyze", {"score": 0, "reason": "stub"}))
     monkeypatch.setattr(main, "run_trading_cycle", _record("trading"))
     monkeypatch.setattr(main.reconcile, "is_trading_halted", lambda conn: False)
+    # 체결 정산(T09f)은 실제 DB 연결이 필요하다. 이 시험의 conn 은 가짜(object())라서 대체한다.
+    monkeypatch.setattr(main, "settle_open_orders_before_reconcile", lambda conn, **kw: 0)
     return calls
 
 
